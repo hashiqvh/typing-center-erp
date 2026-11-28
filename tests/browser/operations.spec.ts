@@ -13,6 +13,7 @@ const root = new PrismaClient({
 });
 const suffix = randomUUID().slice(0, 8),
   password = `Secure-${randomUUID()}`;
+let ownerPassword = password;
 let tenantId = "",
   planId = "",
   ownerId = "",
@@ -117,7 +118,7 @@ test.afterAll(async () => {
 async function login(
   page: import("@playwright/test").Page,
   mail = email,
-  secret = password,
+  secret = mail === email ? ownerPassword : password,
 ) {
   await page.goto("/login");
   await page.getByLabel("Email address").fill(mail);
@@ -683,6 +684,7 @@ test("bank details, service quotation discounts and personal profile", async ({
       exact: true,
     }),
   ).toBeVisible();
+  ownerPassword = changed;
   await other.goto("/profile");
   await expect(other).toHaveURL(/\/login/);
   await other.close();

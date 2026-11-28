@@ -42,13 +42,7 @@ export async function checkJob(tx: Tx, ctx: TenantContext, id: string) {
     where: { tenantId_id: { tenantId: ctx.tenant.id, id } },
   });
   await checkBranch(tx, ctx, job.branchId);
-  if (
-    !can(ctx.role, "jobs.assign") &&
-    job.assigneeId !== ctx.userId &&
-    ["completed", "cancelled", "Completed", "Delivered", "Rejected"].includes(
-      job.status,
-    )
-  )
+  if (!can(ctx.role, "jobs.assign") && job.assigneeId !== ctx.userId)
     throw new Error("Only assigned jobs are accessible");
   return job;
 }

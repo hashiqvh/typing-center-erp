@@ -1,3 +1,4 @@
+import { closedJobs } from "./job-workflow";
 import type { Tx } from "./db";
 import type { TenantContext } from "./auth";
 import { can } from "./permissions";
@@ -10,6 +11,10 @@ import {
   checkJob,
 } from "./operation-access";
 export type Query = {
+  employee?: string;
+  from?: string;
+  to?: string;
+  mine?: string;
   serviceId?: string;
   company?: string;
   category?: string;
@@ -127,29 +132,25 @@ export async function loadOperations(
   );
   const jobsWhere = {
     tenantId,
-    ...branch,
-    ...(!can(ctx.role, "jobs.assign")
+    parentJobId: null,
+    ...(q.mine === "1" || !can(ctx.role, "jobs.assign")
+      ? { assigneeId: ctx.userId }
+      : q.employee
+        ? { assigneeId: q.employee }
+        : {}),
+    ...(q.from || q.to
       ? {
-          AND: [
-            {
-              OR: [
-                { assigneeId: ctx.userId },
-                {
-                  status: {
-                    notIn: [
-                      "completed",
-                      "cancelled",
-                      "Completed",
-                      "Delivered",
-                      "Rejected",
-                    ],
-                  },
-                },
-              ],
-            },
-          ],
+          createdAt: {
+            ...(q.from && /^\d{4}-\d{2}-\d{2}$/.test(q.from)
+              ? { gte: new Date(`${q.from}T00:00:00+04:00`) }
+              : {}),
+            ...(q.to && /^\d{4}-\d{2}-\d{2}$/.test(q.to)
+              ? { lte: new Date(`${q.to}T23:59:59.999+04:00`) }
+              : {}),
+          },
         }
       : {}),
+    ...branch,
     ...(q.status ? { status: q.status } : {}),
     ...(search
       ? {
@@ -273,13 +274,24 @@ export async function loadOperations(
           select: { id: true },
         })
       : [];
+  const legacyJobs = job
+    ? await tx.job.findMany({
+        where: {
+          tenantId,
+          parentJobId: job.id,
+          ...(!can(ctx.role, "jobs.assign") ? { assigneeId: ctx.userId } : {}),
+        },
+        orderBy: { createdAt: "asc" },
+      })
+    : [];
+  const relatedJobIds = job ? [job.id, ...legacyJobs.map((j) => j.id)] : [];
   const assets =
     can(ctx.role, "documents.view") && (customer || job)
       ? await tx.asset.findMany({
           where: {
             tenantId,
             ...(job
-              ? { jobId: job.id }
+              ? { jobId: { in: relatedJobIds } }
               : {
                   customerId: customer!.id,
                   OR: [
@@ -293,9 +305,8 @@ export async function loadOperations(
       : [];
   const events = job
     ? await tx.jobEvent.findMany({
-        where: { tenantId, jobId: job.id },
+        where: { tenantId, jobId: { in: relatedJobIds } },
         orderBy: { createdAt: "desc" },
-        take: 100,
       })
     : [];
   const versions =
@@ -469,7 +480,7 @@ export async function loadOperations(
   const jobCosts =
     job && can(ctx.role, "costs.view")
       ? await tx.expense.findMany({
-          where: { tenantId, jobId: job.id, status: "approved" },
+          where: { tenantId, jobId: { in: relatedJobIds }, status: "approved" },
           select: { id: true, number: true, total: true },
         })
       : [];
@@ -518,7 +529,7 @@ export async function loadOperations(
         take: 100,
       }))
         customerHistory.push({
-          kind: "Applications",
+          kind: "Jobs",
           label: j.title,
           status: j.status,
           date: j.createdAt.toISOString().slice(0, 10),
@@ -599,7 +610,48 @@ export async function loadOperations(
         orderBy: { name: "asc" },
       })
     : [];
+  const invoiceJob =
+    bill && can(ctx.role, "jobs.view")
+      ? await tx.job.findFirst({
+          where: { tenantId, billId: bill.id, parentJobId: null },
+        })
+      : null;
+  const jobNotifications = job
+    ? await tx.notification.findMany({
+        where: {
+          tenantId,
+          kind: "application",
+          entityId: { in: relatedJobIds },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      })
+    : [];
+  const jobActors = job
+    ? await tx.user.findMany({
+        where: {
+          id: {
+            in: [
+              ...events.map((e) => e.actorId),
+              ...jobNotifications.map((n) => n.actorId),
+            ],
+          },
+        },
+        select: { id: true, name: true },
+      })
+    : [];
+  const jobApplicant = job?.applicantRecordId
+    ? await tx.applicant.findFirst({
+        where: { tenantId, id: job.applicantRecordId },
+        select: { name: true, relationship: true, phone: true },
+      })
+    : null;
   return {
+    jobActors,
+    invoiceJob,
+    jobNotifications,
+    jobApplicant,
+    legacyJobs,
     customerHistory,
     transferInvoices,
     refundReservations,

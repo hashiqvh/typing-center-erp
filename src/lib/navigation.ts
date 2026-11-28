@@ -8,7 +8,7 @@ export const sections: {
   { key: "overview", label: "Overview", permission: "dashboard.view" },
   { key: "customers", label: "Customers", permission: "customers.view" },
   { key: "services", label: "Services", permission: "services.view" },
-  { key: "jobs", label: "Applications", permission: "jobs.view" },
+  { key: "jobs", label: "Jobs", permission: "jobs.view" },
   { key: "quotations", label: "Quotations", permission: "quotes.view" },
   {
     key: "invoices",

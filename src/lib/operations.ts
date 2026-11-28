@@ -1,13 +1,12 @@
+import { createInvoiceJob } from "./invoice-job";
+import { jobWorkflow, type JobItem } from "./job-workflow";
+import { queueJobStatus } from "./notifications";
 import { documentVatLines } from "./document-vat";
 import { selfApplicant } from "./applicants";
 import { queueAutomaticEvent } from "./notifications";
 import { workflowSettings } from "./workflow-settings";
 import { runPetty } from "./petty-cash";
-import {
-  blueprintPermissions,
-  runBlueprint,
-  createInvoiceApplications,
-} from "./blueprint-operations";
+import { blueprintPermissions, runBlueprint } from "./blueprint-operations";
 import { Prisma } from "@prisma/client";
 import { bankSchema } from "./bank-details";
 import { catalogLines } from "./catalog-lines";
@@ -82,6 +81,7 @@ export const operationPermissions: Record<string, Permission> = {
   "service.location.save": "services.manage",
   "job.save": "jobs.manage",
   "job.update": "jobs.manage",
+  "invoice.job": "jobs.manage",
   "asset.upload": "documents.upload",
   "quote.save": "quotes.create",
   "quote.issue": "quotes.create",
@@ -173,11 +173,28 @@ async function createJob(
         "Applicant must be this customer or linked to this company",
       );
   }
+  const configured = await tx.applicationWorkflow.findUnique({
+    where: {
+      tenantId_serviceId: { tenantId: ctx.tenant.id, serviceId: service.id },
+    },
+  });
   const job = await tx.job.create({
     data: {
       ...fields,
       tenantId: ctx.tenant.id,
       title: fields.title || serviceLabel(service),
+      status: "New Job",
+      workflow: json([
+        ...new Set([...jobWorkflow, ...(configured?.statuses ?? [])]),
+      ]),
+      items: json([
+        {
+          key: "1",
+          name: service.name,
+          serviceId: service.id,
+          documents: service.checklist,
+        },
+      ]),
       checklist: json(
         [
           ...(service.kind === "package"
@@ -195,7 +212,7 @@ async function createJob(
       tenantId: ctx.tenant.id,
       jobId: job.id,
       actorId: ctx.userId,
-      status: "new",
+      status: "New Job",
       note: "Job created",
     },
   });
@@ -635,6 +652,15 @@ export async function runOperation(
     }
     target = service.id;
     result.link = `/t/${tenantId}/services?id=${target}`;
+  } else if (op === "invoice.job") {
+    const job = await createInvoiceJob(
+      tx,
+      ctx,
+      id(f),
+      val(f, "assigneeId") || ctx.userId,
+    );
+    target = job.id;
+    result.link = `/t/${tenantId}/jobs?id=${job.id}`;
   } else if (op === "job.save") {
     const job = await createJob(tx, ctx, {
       branchId: id(f, "branchId"),
@@ -651,20 +677,28 @@ export async function runOperation(
   } else if (op === "job.update") {
     const job = await checkJob(tx, ctx, id(f));
     if (job.assigneeId !== ctx.userId) permitted(ctx, "jobs.assign");
-    const workflow = job.workflow as string[] | null;
     const status = z.string().parse(f.get("status"));
     if (
-      workflow
-        ? !workflow.includes(status)
-        : !jobStatuses.includes(status as (typeof jobStatuses)[number])
+      ![
+        ...jobWorkflow,
+        ...jobStatuses,
+        ...((job.workflow as string[]) ?? []),
+        job.status,
+      ].includes(status)
     )
-      throw new Error("Unknown application status");
+      throw Error("Unknown job status");
+    const reason = val(f, "eventNote", 1, 1000);
     if (
-      !workflow &&
-      status !== job.status &&
-      !transitions[job.status]?.includes(status)
+      [
+        "On Hold",
+        "Cancelled",
+        "Application Rejected",
+        "cancelled",
+        "rejected",
+      ].includes(status) &&
+      !reason.trim()
     )
-      throw new Error("This job status transition is not allowed");
+      throw Error("Provide a reason for this status");
     const userId = id(f, "assigneeId");
     if (userId !== job.assigneeId) {
       permitted(ctx, "jobs.assign");
@@ -676,12 +710,16 @@ export async function runOperation(
     const done = f.getAll("checklist").map(String);
     if (done.some((n) => !original.some((c) => c.name === n)))
       throw new Error("Unknown checklist item");
-    if (status === "ready" && original.some((c) => !done.includes(c.name)))
+    if (
+      ["ready", "Documents Received"].includes(status) &&
+      original.some((c) => !done.includes(c.name))
+    )
       throw new Error("Complete the document checklist before marking ready");
     await tx.job.update({
       where: { id: job.id },
       data: {
         status,
+        applicantInfo: val(f, "applicantInfo", 0, 5000),
         assigneeId: userId,
         submittedAt: date(f, "submittedAt"),
         expiresAt: date(f, "expiresAt"),
@@ -713,6 +751,15 @@ export async function runOperation(
             : ""),
       },
     });
+    if (status !== job.status)
+      await queueJobStatus(
+        tx,
+        ctx,
+        { ...job, status },
+        key,
+        reason,
+        f.get("notify") === "on",
+      );
     target = job.id;
   } else if (op === "asset.upload") {
     permitted(ctx, "documents.view");
@@ -720,9 +767,18 @@ export async function runOperation(
     await checkCustomer(tx, ctx, customerId);
     const jobId = val(f, "jobId") || null;
     let applicantRecordId: string | null = null;
+    const serviceKey = val(f, "serviceKey"),
+      requirement = val(f, "requirement", 0, 250);
     if (jobId) {
       const job = await checkJob(tx, ctx, jobId);
       applicantRecordId = job.applicantRecordId;
+      if (job.assigneeId !== ctx.userId) permitted(ctx, "jobs.assign");
+      const item = (job.items as JobItem[]).find((i) => i.key === serviceKey);
+      if (
+        ((job.items as JobItem[]).length > 0 && !item) ||
+        (requirement && !item?.documents.includes(requirement))
+      )
+        throw Error("Choose a valid service and document requirement");
       if (job.customerId !== customerId && job.applicantId !== customerId)
         throw new Error("Document customer does not match the job");
     }
@@ -752,11 +808,41 @@ export async function runOperation(
         uploadedBy: ctx.userId,
         applicantRecordId,
         documentType: val(f, "documentType") || "other",
+        serviceKey,
+        requirement,
         size: file.bytes.length,
         storageKey,
         expiresAt: date(f, "expiresAt"),
       },
     });
+    if (jobId) {
+      const job = await checkJob(tx, ctx, jobId);
+      const checklist = job.checklist as { name: string; done: boolean }[];
+      await tx.job.update({
+        where: { id: job.id },
+        data: {
+          checklist: json(
+            checklist.map((c) => ({
+              ...c,
+              done:
+                c.done ||
+                (!!requirement &&
+                  (c.name === `${serviceKey}: ${requirement}` ||
+                    (!job.billId && c.name === requirement))),
+            })),
+          ),
+        },
+      });
+      await tx.jobEvent.create({
+        data: {
+          tenantId,
+          jobId,
+          actorId: ctx.userId,
+          status: job.status,
+          note: `Document received: ${requirement || file.name}${serviceKey ? ` (service ${serviceKey})` : ""}`,
+        },
+      });
+    }
     target = asset.id;
   } else if (op === "quote.save" || op === "invoice.save") {
     const kind = op === "quote.save" ? "quote" : "invoice";
@@ -965,7 +1051,7 @@ export async function runOperation(
         snapshot: json(snap),
       },
     });
-    if (bill.kind === "invoice") await createInvoiceApplications(tx, ctx, bill);
+
     target = bill.id;
     result.success = `${number} issued. Its details are now locked.`;
     if (op === "invoice.issue" && f.get("receivePayment") === "true") {
@@ -1390,12 +1476,7 @@ export async function runOperation(
     });
     target = branchId;
   }
-  if (
-    ["quote.issue", "invoice.issue", "receipt.create", "job.update"].includes(
-      op,
-    ) &&
-    target
-  )
+  if (["quote.issue", "invoice.issue", "receipt.create"].includes(op) && target)
     await queueAutomaticEvent(
       tx,
       ctx,

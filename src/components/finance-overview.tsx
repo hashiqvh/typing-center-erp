@@ -1,3 +1,4 @@
+import { closedJobs } from "@/lib/job-workflow";
 import { hiddenCentralAccountIds } from "@/lib/petty-cash";
 import {
   Wallet,
@@ -73,15 +74,10 @@ export async function FinanceOverview({
             ? await tx.job.count({
                 where: {
                   ...scope,
+                  parentJobId: null,
                   assigneeId: ctx.userId,
                   status: {
-                    notIn: [
-                      "completed",
-                      "cancelled",
-                      "Completed",
-                      "Delivered",
-                      "Rejected",
-                    ],
+                    notIn: closedJobs,
                   },
                 },
               })
@@ -95,7 +91,8 @@ export async function FinanceOverview({
                   ...(!can(ctx.role, "jobs.assign")
                     ? { assigneeId: ctx.userId }
                     : {}),
-                  status: { notIn: ["completed", "cancelled"] },
+                  parentJobId: null,
+                  status: { notIn: closedJobs },
                 },
                 orderBy: { createdAt: "desc" },
                 take: 8,
@@ -174,7 +171,7 @@ export async function FinanceOverview({
             },
             {
               note: "Assigned to you",
-              label: "Pending applications",
+              label: "Pending jobs",
               value: String(d.pending),
             },
           ]}

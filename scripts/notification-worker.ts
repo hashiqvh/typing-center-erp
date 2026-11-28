@@ -57,7 +57,12 @@ try {
       });
       if (
         !member?.active ||
-        !can(member.role, "notifications.send") ||
+        !(
+          can(member.role, "notifications.send") ||
+          (n.automatic &&
+            n.dedupeKey.startsWith("job-status:") &&
+            can(member.role, "jobs.manage"))
+        ) ||
         (!member.role.owner && !member.branchIds.includes(n.branchId))
       ) {
         await tx.notification.update({

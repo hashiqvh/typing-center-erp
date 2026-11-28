@@ -1,3 +1,4 @@
+import { JobDashboard } from "@/components/job-dashboard";
 import { CompanyVat } from "@/components/company-vat";
 import { PettyCashPage } from "@/components/petty-cash-page";
 import { ReportsPage } from "@/components/reports-page";
@@ -257,7 +258,10 @@ export default async function Workspace({
         </p>
       )}
       {section === "overview" && (
-        <FinanceOverview tenantId={tenantId} branchId={query.branch} />
+        <>
+          <JobDashboard tenantId={tenantId} query={query} />
+          <FinanceOverview tenantId={tenantId} branchId={query.branch} />
+        </>
       )}
       {section === "branches" && (
         <>

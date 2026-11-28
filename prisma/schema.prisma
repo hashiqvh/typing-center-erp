@@ -227,6 +227,9 @@ model Service {
  @@unique([tenantId,name,location])
 }
 model Job {
+ parentJobId String?
+ items Json @default("[]")
+ applicantInfo String @default("")
  applicantRecordId String?
  componentKey String?
  workflow Json?
@@ -238,7 +241,7 @@ model Job {
  branchId String
  customerId String
  applicantId String?
- serviceId String
+ serviceId String?
  assigneeId String
  billId String?
  title String
@@ -263,6 +266,8 @@ model JobEvent {
  @@index([tenantId,jobId,createdAt])
 }
 model Asset {
+ serviceKey String @default("")
+ requirement String @default("")
  documentType String @default("other")
  uploadedBy String?
  applicantRecordId String?
@@ -662,6 +667,8 @@ model ApplicationWorkflow {
 }
 
 model Notification {
+ channel String @default("email")
+ deliveredAt DateTime?
  id String @id @default(cuid())
  tenantId String
  branchId String

@@ -57,7 +57,7 @@ export async function BlueprintSettings({
         title={workflow ? "Service workflows" : "Service charges"}
         description={
           workflow
-            ? "One status per line. Changes apply to new applications; existing applications retain their history."
+            ? "One status per line. New jobs include these alongside the standard job statuses. Existing jobs retain their saved workflow."
             : "Government fees remain in the location catalogue. Branch overrides apply only to service charges; without an override the catalogue price is used."
         }
       >

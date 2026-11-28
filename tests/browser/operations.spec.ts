@@ -449,16 +449,28 @@ test("customer → service → quotation → invoice → payment, private upload
   );
   expect(receiptPdf.status()).toBe(200);
   await writeFile(".data/milestone2/receipt.pdf", await receiptPdf.body());
-  const job = await root.job.findFirstOrThrow({ where: { tenantId } });
+  await page.goto(`/t/${tenantId}/invoices?id=${invoiceId}`);
+  await page.getByRole("button", { name: "Create Job", exact: true }).click();
+  const createdJobId = await followSaved(page, "jobs");
+  const job = await root.job.findUniqueOrThrow({ where: { id: createdJobId } });
+  expect((job.items as unknown[]).length).toBeGreaterThan(0);
+  await page.goto(`/t/${tenantId}/invoices?id=${invoiceId}`);
+  await expect(
+    page.getByRole("link", { name: "View Job", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Create Job", exact: true }),
+  ).toHaveCount(0);
   await page.goto(`/t/${tenantId}/jobs?id=${job.id}`);
   await page.getByLabel("Job status").selectOption("Documents Received");
-  await page.getByLabel("Passport", { exact: true }).check();
+  for (const checkbox of await page.locator('input[name="checklist"]').all())
+    await checkbox.check();
   await page.getByLabel("Update reason / note").fill("Passport verified");
   await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await expect(
     page.getByText("Passport verified", { exact: true }),
   ).toBeVisible();
-  await page.getByLabel("Job status").selectOption("Submitted");
+  await page.getByLabel("Job status").selectOption("Application Submitted");
   await page.getByLabel("Application reference").fill("GOV-123");
   await page.getByLabel("Update reason / note").fill("Submitted to authority");
   await page.getByRole("button", { name: "Save changes", exact: true }).click();
@@ -840,7 +852,9 @@ test("staff cannot see issued invoices through filters, other assigned jobs, rec
   ).toBe(404);
   const job = await root.job.findFirstOrThrow({ where: { tenantId } });
   await page.goto(`/t/${tenantId}/jobs?id=${job.id}`);
-  await expect(page.getByLabel("Application reference")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "This workspace could not be opened." }),
+  ).toBeVisible();
   await page.goto(`/t/${tenantId}/jobs?branch=${otherBranch}`);
   await expect(
     page.getByRole("heading", { name: "This workspace could not be opened." }),
@@ -1093,4 +1107,132 @@ test("shared selectors, linked applicants, bulk dates and company VAT", async ({
   // The header returns to the list; create the next document in that branch.
   await page.goto(`/t/${tenantId}/quotations?id=new`);
   await expect(page.locator('input[name="branchId"]')).toHaveValue(otherBranch);
+});
+
+test("job workload, per-service documents and mandatory completion notifications", async ({
+  page,
+}) => {
+  const customer = await root.customer.create({
+    data: { tenantId, name: "Job workflow customer", phone: "0501122334" },
+  });
+  const staff = await root.user.findUniqueOrThrow({
+    where: { email: staffEmail },
+  });
+  const job = await root.job.create({
+    data: {
+      tenantId,
+      branchId,
+      customerId: customer.id,
+      assigneeId: staff.id,
+      title: "Family visa processing",
+      status: "New Job",
+      items: [
+        { key: "1", name: "Entry permit", documents: ["Passport"] },
+        { key: "2", name: "Medical", documents: ["Photo"] },
+      ],
+      checklist: [
+        { name: "1: Passport", done: false },
+        { name: "2: Photo", done: false },
+      ],
+      dueAt: new Date("2026-01-01"),
+    },
+  });
+  await login(page);
+  await page.goto(`/t/${tenantId}/overview`);
+  await expect(
+    page.getByRole("heading", { name: "Job monitoring", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("columnheader", { name: "Overdue", exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: ".data/job-dashboard.png", fullPage: true });
+  await page.goto(`/t/${tenantId}/jobs?id=${job.id}`);
+  await page
+    .getByLabel("Job status", { exact: true })
+    .selectOption("Documents Pending");
+  await page
+    .getByLabel("Update reason / note", { exact: true })
+    .fill("Please provide passport and photo");
+  await expect(
+    page.getByText(/Your job Family visa processing is now Documents Pending/),
+  ).toBeVisible();
+  await page
+    .getByLabel("Send this notification (recommended)", { exact: true })
+    .check();
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(
+    page.getByText("Please provide passport and photo", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Customer notifications", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Assigned to", { exact: true }).selectOption(ownerId);
+  await page
+    .getByLabel("Update reason / note", { exact: true })
+    .fill("Manager review");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(page.getByText(/Reassigned from Staff/)).toBeVisible();
+  await page.getByLabel("Assigned to", { exact: true }).selectOption(staff.id);
+  await page
+    .getByLabel("Update reason / note", { exact: true })
+    .fill("Return to assigned employee");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(page.getByText(/Return to assigned employee/)).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: ".data/job-manager.png", fullPage: true });
+  await login(page, staffEmail);
+  await page.goto(`/t/${tenantId}/overview`);
+  await expect(
+    page.getByRole("heading", { name: "My Jobs", exact: true }),
+  ).toBeVisible();
+  await page.goto(`/t/${tenantId}/jobs?id=${job.id}`);
+  await page.getByLabel("Service item", { exact: true }).selectOption("1");
+  await page
+    .getByLabel("Document requirement", { exact: true })
+    .selectOption("Passport");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "passport.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS1cAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await page
+    .getByRole("button", { name: "Upload document", exact: true })
+    .click();
+  await expect(
+    page.locator(".job-service").filter({
+      has: page.getByRole("heading", { name: "Entry permit", exact: true }),
+    }),
+  ).toContainText("Received");
+  await expect(
+    page.locator(".job-service").filter({
+      has: page.getByRole("heading", { name: "Medical", exact: true }),
+    }),
+  ).toContainText("Pending");
+  await page
+    .getByLabel("Job status", { exact: true })
+    .selectOption("Application Completed");
+  await expect(page.getByText(/Completion automatically queues/)).toBeVisible();
+  await page
+    .getByLabel("Update reason / note", { exact: true })
+    .fill("Finished both services");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(
+    page.getByText("Finished both services", { exact: true }),
+  ).toBeVisible();
+  const notices = await root.notification.findMany({
+    where: { tenantId, entityId: job.id, automatic: true },
+  });
+  expect(notices).toHaveLength(1);
+  expect(notices[0].status).toBe("failed");
+  expect(notices[0].actorId).toBe(staff.id);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: ".data/job-staff-mobile.png", fullPage: true });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
 });

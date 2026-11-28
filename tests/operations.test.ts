@@ -875,7 +875,7 @@ test("operations: lifecycle, isolation, immutable documents and concurrent money
       },
     );
     await t.test(
-      "jobs enforce assignment, checklist and legal status transitions",
+      "jobs enforce assignment, checklist and valid statuses",
       async () => {
         const jobId = getId(
           (
@@ -898,12 +898,12 @@ test("operations: lifecycle, isolation, immutable documents and concurrent money
             "job.update",
             form({
               id: jobId,
-              status: "completed",
+              status: "not-a-status",
               assigneeId: userId,
               eventNote: "Skip",
             }),
           ),
-          /transition/,
+          /Unknown job status/,
         );
         await assert.rejects(
           exec(
@@ -1012,6 +1012,128 @@ test("operations: lifecycle, isolation, immutable documents and concurrent money
       },
     );
     await t.test(
+      "one invoice job keeps all items and queues completion exactly once",
+      async () => {
+        const saved = await exec(
+          "invoice.save",
+          form({
+            branchId: branch.id,
+            customerId,
+            lines: [
+              line("100"),
+              {
+                ...line("50"),
+                id: "second",
+                description: "Second custom service",
+              },
+            ],
+            supplyAt: "2026-11-27",
+            dueAt: "2026-12-11",
+          }),
+        );
+        const billId = getId(saved.link);
+        await exec(
+          "invoice.issue",
+          form({ id: billId, receivePayment: "false" }),
+        );
+        assert.equal(
+          (
+            await scoped(userId, tenantId, false, (tx) =>
+              due(tx, tenantId, billId),
+            )
+          ).toFixed(2),
+          "157.50",
+        );
+        const first = await exec(
+          "invoice.job",
+          form({ id: billId, assigneeId: userId }),
+        );
+        const second = await exec(
+          "invoice.job",
+          form({ id: billId, assigneeId: userId }),
+        );
+        assert.equal(first.link, second.link);
+        const jobId = getId(first.link);
+        const job = await root.job.findUniqueOrThrow({ where: { id: jobId } });
+        assert.equal((job.items as unknown[]).length, 2);
+        assert.equal(job.customerId, customerId);
+        assert.ok(job.applicantRecordId);
+        await assert.rejects(
+          exec("invoice.job", form({ id: billId, assigneeId: userId }), {
+            ...ctx,
+            role: { ...ctx.role, owner: false, permissions: ["invoices.view"] },
+          }),
+          /permission/,
+        );
+        await assert.rejects(
+          exec(
+            "job.update",
+            form({
+              id: jobId,
+              assigneeId: userId,
+              status: "On Hold",
+              eventNote: "",
+            }),
+          ),
+        );
+        await exec(
+          "job.update",
+          form({
+            id: jobId,
+            assigneeId: userId,
+            status: "Data Collected",
+            eventNote: "Collected applicant details",
+            notify: "on",
+            applicantInfo: "Applicant details verified",
+          }),
+        );
+        assert.equal(
+          await root.notification.count({
+            where: { tenantId, entityId: jobId },
+          }),
+          0,
+        );
+        const done = form({
+          id: jobId,
+          assigneeId: userId,
+          status: "Application Completed",
+          eventNote: "All services completed",
+        });
+        const staffContext = {
+          ...ctx,
+          role: {
+            ...ctx.role,
+            owner: false,
+            permissions: ["jobs.manage", "jobs.view"],
+          },
+        };
+        await exec("job.update", done, staffContext);
+        await exec("job.update", done, staffContext);
+        const notices = await root.notification.findMany({
+          where: { tenantId, entityId: jobId },
+        });
+        assert.equal(notices.length, 1);
+        assert.equal(notices[0].automatic, true);
+        assert.equal(notices[0].channel, "email");
+        assert.equal(notices[0].actorId, userId);
+        assert.equal(notices[0].status, "failed");
+        assert.match(notices[0].error, /email/i);
+        assert.equal(await root.jobEvent.count({ where: { jobId } }), 3);
+        await assert.rejects(
+          root.job.create({
+            data: {
+              tenantId,
+              branchId: branch.id,
+              customerId,
+              billId,
+              assigneeId: userId,
+              title: "Duplicate",
+            },
+          }),
+        );
+      },
+    );
+    await t.test(
       "blueprint: branch prices, applicants, per-service applications, split payments, cancellation and reserved refunds",
       async () => {
         const b = await root.branch.create({
@@ -1102,6 +1224,12 @@ test("operations: lifecycle, isolation, immutable documents and concurrent money
         });
         await exec("invoice.issue", issue);
         await exec("invoice.issue", issue);
+        assert.equal(
+          await root.job.count({ where: { tenantId, billId: id } }),
+          0,
+        );
+        await exec("invoice.job", form({ id, assigneeId: userId }));
+        await exec("invoice.job", form({ id, assigneeId: userId }));
         const apps = await root.job.findMany({
           where: { tenantId, billId: id },
         });

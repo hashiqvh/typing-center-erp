@@ -1,3 +1,4 @@
+import { jobWorkflow } from "./job-workflow";
 import { saveApplicant } from "./applicants";
 import { queueNotification } from "./notifications";
 import { settingsSchema } from "./workflow-settings";
@@ -18,16 +19,7 @@ import { amountSchema, decimal, creditLines, type BillLine } from "./billing";
 import { catalogLines } from "./catalog-lines";
 import type { PackageItem } from "./service-packages";
 import { json, due, available, nextNumber, releaseOverpayment } from "./ledger";
-export const defaultWorkflow = [
-  "Documents Pending",
-  "Documents Received",
-  "Submitted",
-  "Under Processing",
-  "Approved",
-  "Rejected",
-  "Completed",
-  "Delivered",
-];
+export const defaultWorkflow = jobWorkflow;
 export const blueprintPermissions: Record<string, Permission> = {
   "credit.transfer": "credit.transfer",
   "notification.queue": "notifications.send",
@@ -119,10 +111,15 @@ export async function runBlueprint(
       n.scheduledAt.getTime() > Date.now() - 15 * 60000
     )
       throw Error("Delivery is still in progress; wait before retrying");
+    const customer = await checkCustomer(tx, ctx, n.customerId);
+    const recipient = z.email().parse(customer.email);
+    if (!process.env.SMTP_URL || !process.env.MAIL_FROM)
+      throw Error("Configure email delivery before retrying");
     await tx.notification.update({
       where: { id: n.id },
       data: {
         status: "queued",
+        recipient,
         scheduledAt: new Date(),
         error: "",
         actorId: ctx.userId,
@@ -364,15 +361,14 @@ export async function runBlueprint(
       );
     if (new Set(statuses).size !== statuses.length)
       throw Error("Use unique status names");
-    // Existing applications retain their workflow snapshot, so history never changes.
+    // Existing jobs retain their workflow snapshot, so history never changes.
     await tx.applicationWorkflow.upsert({
       where: { tenantId_serviceId: { tenantId, serviceId } },
       create: { tenantId, serviceId, statuses },
       update: { statuses },
     });
     return {
-      success:
-        "Workflow saved. Existing applications retain their original workflow.",
+      success: "Workflow saved. Existing jobs retain their original workflow.",
     };
   }
   if (op === "document.clone") {
@@ -413,62 +409,4 @@ export async function runBlueprint(
     };
   }
   throw Error("Unknown blueprint action");
-}
-export async function createInvoiceApplications(
-  tx: Tx,
-  ctx: TenantContext,
-  bill: {
-    id: string;
-    branchId: string;
-    customerId: string;
-    applicantRecordId: string | null;
-    createdBy: string;
-    lines: unknown;
-  },
-) {
-  const tenantId = ctx.tenant.id;
-  const seen = new Set<string>();
-  for (const line of bill.lines as BillLine[]) {
-    if (!line.serviceId) continue;
-    const service = await tx.service.findUniqueOrThrow({
-      where: { tenantId_id: { tenantId, id: line.serviceId } },
-    });
-    const componentKey =
-      service.kind === "package"
-        ? `${service.id}:${line.component}`
-        : service.id;
-    if (seen.has(componentKey)) continue;
-    seen.add(componentKey);
-    const configured = await tx.applicationWorkflow.findUnique({
-      where: { tenantId_serviceId: { tenantId, serviceId: service.id } },
-    });
-    const workflow = configured?.statuses ?? defaultWorkflow;
-    const job = await tx.job.create({
-      data: {
-        tenantId,
-        branchId: bill.branchId,
-        customerId: bill.customerId,
-        applicantRecordId: bill.applicantRecordId,
-        billId: bill.id,
-        serviceId: service.id,
-        componentKey,
-        checklist: json(
-          service.checklist.map((name) => ({ name, done: false })),
-        ),
-        assigneeId: bill.createdBy,
-        title: service.kind === "package" ? line.description : service.name,
-        status: workflow[0],
-        workflow: json(workflow),
-      },
-    });
-    await tx.jobEvent.create({
-      data: {
-        tenantId,
-        jobId: job.id,
-        actorId: ctx.userId,
-        status: workflow[0],
-        note: "Created from issued invoice; assigned to invoice creator.",
-      },
-    });
-  }
 }

@@ -239,6 +239,11 @@ export async function notificationStillValid(
 ) {
   const customer = await checkCustomer(tx, ctx, n.customerId);
   if (!customer.active || customer.email !== n.recipient) return false;
+  if (n.dedupeKey.startsWith("job-status:")) {
+    if (!n.entityId) return false;
+    await checkJob(tx, ctx, n.entityId);
+    return true;
+  }
   if (!n.automatic) return true;
   if (!workflowSettings(ctx.tenant.workflowSettings).automaticEmail)
     return false;
@@ -344,5 +349,51 @@ export async function queueAutomaticEvent(
       },
     },
     data: { automatic: true },
+  });
+}
+
+// Completion always records a notification, including actionable delivery failures.
+export async function queueJobStatus(
+  tx: Tx,
+  ctx: TenantContext,
+  job: {
+    id: string;
+    title: string;
+    status: string;
+    branchId: string;
+    customerId: string;
+  },
+  requestKey: string,
+  reason: string,
+  send: boolean,
+) {
+  const { notificationRule, jobMessage } = await import("./job-workflow");
+  const rule = notificationRule(job.status);
+  if (rule === "internal" || (rule !== "mandatory" && !send)) return;
+  if (rule !== "mandatory") permitted(ctx, "notifications.send");
+  const customer = await checkCustomer(tx, ctx, job.customerId);
+  const valid = z.email().safeParse(customer.email).success;
+  const configured = !!process.env.SMTP_URL && !!process.env.MAIL_FROM;
+  await tx.notification.create({
+    data: {
+      tenantId: ctx.tenant.id,
+      branchId: job.branchId,
+      customerId: job.customerId,
+      actorId: ctx.userId,
+      kind: "application",
+      entityId: job.id,
+      channel: "email",
+      recipient: customer.email,
+      subject: `${job.title}: ${job.status}`,
+      body: jobMessage(job.title, job.status, reason),
+      dedupeKey: `job-status:${job.id}:${requestKey}`,
+      automatic: rule === "mandatory",
+      status: valid && configured ? "queued" : "failed",
+      error: !valid
+        ? "Customer email is missing or invalid. Update the customer and retry."
+        : !configured
+          ? "Email delivery is not configured. Configure SMTP and retry."
+          : "",
+    },
   });
 }

@@ -1,3 +1,6 @@
+import { JobStatusFields } from "./job-status-fields";
+import { JobDocumentFields } from "./job-document-fields";
+import { jobWorkflow, type JobItem } from "@/lib/job-workflow";
 import { ApplicantFields } from "./applicant-fields";
 import { CustomerHistory } from "./customer-history";
 import { workflowSettings } from "@/lib/workflow-settings";
@@ -23,7 +26,11 @@ import { can, writable } from "@/lib/permissions";
 import { loadOperations, type Query } from "@/lib/operations-data";
 import { decimal, type BillLine } from "@/lib/billing";
 import { transitions } from "@/lib/operation-access";
-import { operate, saveService } from "@/app/operations-actions";
+import {
+  operate,
+  saveService,
+  createInvoiceJobAction,
+} from "@/app/operations-actions";
 import { Form } from "./form";
 import { CustomerSelect } from "./customer-select";
 import { PaymentEntry } from "./payment-entry";
@@ -266,7 +273,12 @@ export async function OperationsPage({
               <option value="other">Other</option>
             </select>
           </label>
-          {jobId && <Hidden name="jobId" value={jobId} />}
+          {jobId && (
+            <>
+              <Hidden name="jobId" value={jobId} />
+              <JobDocumentFields items={(job?.items ?? []) as JobItem[]} />
+            </>
+          )}
           <label className="field">
             Document
             <input
@@ -359,6 +371,46 @@ export async function OperationsPage({
                 placeholder="Search by name or reference…"
                 defaultValue={query.q}
               />
+              {section === "jobs" && (
+                <>
+                  <select
+                    name="status"
+                    aria-label="Filter by job status"
+                    defaultValue={query.status ?? ""}
+                  >
+                    <option value="">All statuses</option>
+                    {jobWorkflow.map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                  {can(ctx.role, "jobs.assign") && (
+                    <select
+                      name="employee"
+                      aria-label="Filter by employee"
+                      defaultValue={query.employee ?? ""}
+                    >
+                      <option value="">All employees</option>
+                      {data.assignees.map((m) => (
+                        <option key={m.userId} value={m.userId}>
+                          {m.user.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    type="date"
+                    name="from"
+                    aria-label="Jobs from date"
+                    defaultValue={query.from}
+                  />
+                  <input
+                    type="date"
+                    name="to"
+                    aria-label="Jobs to date"
+                    defaultValue={query.to}
+                  />
+                </>
+              )}
               {section === "services" && (
                 <select
                   name="category"
@@ -1123,7 +1175,20 @@ export async function OperationsPage({
             description={`${name(job.customerId)} · ${branchName(job.branchId)}`}
           >
             <Badge>{job.status.replaceAll("_", " ")}</Badge>
-            {job.billId && (
+            {data.jobApplicant && (
+              <p>
+                Applicant: <strong>{data.jobApplicant.name}</strong> ·{" "}
+                {data.jobApplicant.relationship} · {data.jobApplicant.phone}
+              </p>
+            )}
+            {job.parentJobId && (
+              <p>
+                <Link href={`${base}?id=${job.parentJobId}`}>
+                  View combined invoice job →
+                </Link>
+              </p>
+            )}
+            {job.billId && can(ctx.role, "invoices.view") && (
               <p>
                 <Link href={`/t/${tenantId}/invoices?id=${job.billId}`}>
                   Linked invoice →
@@ -1131,6 +1196,7 @@ export async function OperationsPage({
               </p>
             )}
             <Form
+              key={job.updatedAt.toISOString()}
               action={operate}
               disabled={
                 !editable ||
@@ -1140,27 +1206,13 @@ export async function OperationsPage({
               className="grid-form"
             >
               {fields("job.update", job.id)}
-              <label className="field">
-                Job status
-                <select
-                  aria-label="Job status"
-                  name="status"
-                  defaultValue={job.status}
-                >
-                  {[
-                    ...new Set([
-                      job.status,
-                      ...(job.workflow
-                        ? (job.workflow as string[])
-                        : (transitions[job.status] ?? [])),
-                    ]),
-                  ].map((s) => (
-                    <option key={s} value={s}>
-                      {s.replaceAll("_", " ")}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <JobStatusFields
+                key={job.updatedAt.toISOString()}
+                status={job.status}
+                title={job.title}
+                workflow={(job.workflow ?? []) as string[]}
+                canNotify={can(ctx.role, "notifications.send")}
+              />
               {assigneeSelect(job.assigneeId)}
               <Field
                 label="Submission date"
@@ -1213,8 +1265,81 @@ export async function OperationsPage({
                   defaultValue={job.notes}
                 />
               </label>
-              <Field label="Update reason / note" name="eventNote" />
+              <label className="field full">
+                Applicant information collected
+                <textarea
+                  name="applicantInfo"
+                  defaultValue={job.applicantInfo}
+                  maxLength={5000}
+                />
+              </label>
             </Form>
+          </Panel>
+          <Panel title="Included services & documents">
+            {(job.items as JobItem[]).map((item) => (
+              <div className="job-service" key={item.key}>
+                <h3>{item.name}</h3>
+                <small>Quantity: {item.quantity ?? "1"}</small>
+                {item.documents.length ? (
+                  item.documents.map((doc, i) => {
+                    const files = data.assets.filter(
+                      (a) => a.serviceKey === item.key && a.requirement === doc,
+                    );
+                    const received =
+                      files.length > 0 ||
+                      (job.checklist as { name: string; done: boolean }[]).some(
+                        (c) =>
+                          (c.name === `${item.key}: ${doc}` ||
+                            (!job.billId && c.name === doc)) &&
+                          c.done,
+                      );
+                    return (
+                      <p key={i}>
+                        <Badge tone={received ? "green" : "amber"}>
+                          {received ? "Received" : "Pending"}
+                        </Badge>{" "}
+                        {doc}{" "}
+                        {files.map((a) => (
+                          <a key={a.id} href={`/t/${tenantId}/files/${a.id}`}>
+                            {a.name} ↓{" "}
+                          </a>
+                        ))}
+                      </p>
+                    );
+                  })
+                ) : (
+                  <p className="muted">No required documents configured.</p>
+                )}
+              </div>
+            ))}
+            {data.legacyJobs.map((j) => (
+              <p key={j.id}>
+                <Link href={`${base}?id=${j.id}`}>{j.title}</Link> · Historical
+                service record · {j.status}
+              </p>
+            ))}
+          </Panel>
+          <Panel title="Customer notifications">
+            {data.jobNotifications.length ? (
+              data.jobNotifications.map((n) => (
+                <div className="job-service" key={n.id}>
+                  <strong>{n.subject}</strong>
+                  <p>{n.body}</p>
+                  <small>
+                    {n.channel} · {n.status} ·{" "}
+                    {n.createdAt.toLocaleString("en-GB", {
+                      timeZone: "Asia/Dubai",
+                    })}{" "}
+                    ·{" "}
+                    {data.jobActors.find((m) => m.id === n.actorId)?.name ??
+                      "Employee"}
+                  </small>
+                  {n.error && <p role="status">{n.error}</p>}
+                </div>
+              ))
+            ) : (
+              <p className="muted">No notifications yet.</p>
+            )}
           </Panel>
           {can(ctx.role, "costs.view") && (
             <Panel title="Approved job costs">
@@ -1243,9 +1368,12 @@ export async function OperationsPage({
                   <Badge tone="neutral">{e.status.replaceAll("_", " ")}</Badge>
                   <p>{e.note}</p>
                   <small>
-                    {dates(e.createdAt)} ·{" "}
-                    {data.assignees.find((m) => m.userId === e.actorId)?.user
-                      .name ?? "Team member"}
+                    {e.createdAt.toLocaleString("en-GB", {
+                      timeZone: "Asia/Dubai",
+                    })}{" "}
+                    ·{" "}
+                    {data.jobActors.find((m) => m.id === e.actorId)?.name ??
+                      "Team member"}
                   </small>
                 </div>
               ))}
@@ -1457,7 +1585,7 @@ export async function OperationsPage({
                     </label>
                     <p className="muted">
                       Fully paid invoices cannot be cancelled here. The original
-                      invoice and applications remain in the history.
+                      invoice and jobs remain in the history.
                     </p>
                   </Form>
                 </details>
@@ -1478,6 +1606,34 @@ export async function OperationsPage({
                   </Form>
                 </details>
               )}
+            {bill.kind === "invoice" &&
+              bill.status === "issued" &&
+              can(ctx.role, "jobs.view") &&
+              (data.invoiceJob &&
+              !can(ctx.role, "jobs.assign") &&
+              data.invoiceJob.assigneeId !== ctx.userId ? (
+                <p className="muted">
+                  Job created and assigned to another employee.
+                </p>
+              ) : data.invoiceJob ? (
+                <p>
+                  <Link
+                    className="secondary"
+                    href={`/t/${tenantId}/jobs?id=${data.invoiceJob.id}`}
+                  >
+                    View Job
+                  </Link>
+                </p>
+              ) : can(ctx.role, "jobs.manage") && editable ? (
+                <Form action={createInvoiceJobAction} label="Create Job">
+                  {fields("invoice.job", bill.id)}
+                  {assigneeSelect()}
+                  <small>
+                    All invoice services are included. Payment is not required
+                    to start the job.
+                  </small>
+                </Form>
+              ) : null)}
             <div className="document-meta">
               <div>
                 <small>Customer</small>
@@ -1624,8 +1780,8 @@ export async function OperationsPage({
                         {can(ctx.role, "jobs.manage") && (
                           <>
                             <p className="muted">
-                              Applications are created and assigned when the
-                              invoice is issued.
+                              Create one job for all services from the issued
+                              invoice.
                             </p>
                           </>
                         )}

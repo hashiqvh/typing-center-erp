@@ -46,6 +46,16 @@ export async function login(_: Result, form: FormData): Promise<Result> {
       if (!member?.active)
         return { error: "You do not have access to this typing center." };
     }
+    if (!u.platform && !domain) {
+      const active = await scoped(u.id, "", false, (tx) =>
+        tx.membership.count({ where: { userId: u.id, active: true } }),
+      );
+      if (!active)
+        return {
+          error:
+            "Your login is disabled or has no active business access. Contact your administrator.",
+        };
+    }
     await newSession(u.id);
     target = domain
       ? `/t/${domain.tenantId}/overview`

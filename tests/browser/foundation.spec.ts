@@ -245,7 +245,7 @@ test("expired tenant is read-only; owner can export; suspended tenant is blocked
     data: { status: "active", renewsAt: new Date(Date.now() + 86400000) },
   });
 });
-test("platform MFA enrollment, tenant onboarding and single-use owner invitation", async ({
+test("platform MFA enrollment, direct owner login and access management", async ({
   page,
   browser,
 }) => {
@@ -293,14 +293,26 @@ test("platform MFA enrollment, tenant onboarding and single-use owner invitation
   await form
     .getByLabel("Custom domain (optional)")
     .fill(`onboard-${suffix}.example.com`);
+  await form.getByLabel("Owner name").fill("New Owner");
   await form.getByLabel("Owner email").fill(`invite-${suffix}@example.test`);
+  await form.getByLabel("Owner password", { exact: true }).fill(password);
+  await form
+    .getByRole("button", { name: "Show owner password", exact: true })
+    .click();
+  await expect(
+    form.getByLabel("Owner password", { exact: true }),
+  ).toHaveAttribute("type", "text");
+  await form
+    .getByRole("button", { name: "Hide owner password", exact: true })
+    .click();
   await form.getByLabel("Plan", { exact: true }).selectOption(planId);
   await form
-    .getByRole("button", { name: "Create tenant & invite owner" })
+    .getByRole("button", { name: "Create tenant", exact: true })
     .click();
-  const invite = form.locator(".invite-link a");
-  await expect(invite).toBeVisible();
-  const url = await invite.getAttribute("href");
+  await expect(
+    form.getByText("Tenant and owner login created.", { exact: false }),
+  ).toBeVisible();
+  await expect(form.locator(".invite-link a")).toHaveCount(0);
   const createdTenant = await admin.tenant.findFirstOrThrow({
     where: { name: `Onboard ${suffix}` },
     include: { customDomain: true },
@@ -345,20 +357,77 @@ test("platform MFA enrollment, tenant onboarding and single-use owner invitation
   );
   expect(updatedDomain.verifiedUntil).toBeNull();
   const context = await browser.newContext();
-  const invitePage = await context.newPage();
-  await invitePage.goto(url!.replace("localhost", "127.0.0.1"));
-  await invitePage.getByLabel("Your name").fill("Invited Owner");
-  await invitePage.getByLabel("Password (new accounts only)").fill(password);
-  await invitePage.getByRole("button", { name: "Accept invitation" }).click();
+  const ownerPage = await context.newPage();
+  await login(ownerPage, `invite-${suffix}@example.test`);
+  await ownerPage.waitForURL(`**/t/${createdTenant.id}/overview`);
+  const ownerSettings = tenantDetails.getByRole("region", {
+    name: "Owner login",
+    exact: true,
+  });
+  const replacement = `Updated-${password}`;
+  await ownerSettings
+    .getByLabel("New owner password", { exact: true })
+    .fill(replacement);
+  await ownerSettings
+    .getByRole("button", { name: "Update owner password", exact: true })
+    .click();
   await expect(
-    invitePage.getByText("Invitation accepted.", { exact: false }),
+    ownerSettings.getByText("Password updated.", { exact: false }),
   ).toBeVisible();
-  await invitePage.getByLabel("Your name").fill("Invited Owner");
-  await invitePage.getByLabel("Password (new accounts only)").fill(password);
-  await invitePage.getByRole("button", { name: "Accept invitation" }).click();
-  await expect(invitePage.locator("p[role=alert]")).toContainText(
-    "expired or already accepted",
-  );
+  await ownerPage.goto(`/t/${createdTenant.id}/overview`);
+  await ownerPage.waitForURL("**/login");
+  await ownerPage
+    .getByLabel("Email address")
+    .fill(`invite-${suffix}@example.test`);
+  await ownerPage.getByLabel("Password", { exact: true }).fill(password);
+  await ownerPage.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(ownerPage.locator("p[role=alert]")).toContainText("incorrect");
+  await ownerPage.getByLabel("Password", { exact: true }).fill(replacement);
+  await ownerPage.getByRole("button", { name: "Sign in", exact: true }).click();
+  await ownerPage.waitForURL(`**/t/${createdTenant.id}/overview`);
+  page.on("dialog", (dialog) => dialog.accept());
+  await ownerSettings
+    .getByRole("button", { name: "Disable owner login", exact: true })
+    .click();
+  await expect(
+    ownerSettings.getByRole("button", {
+      name: "Enable owner login",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await ownerPage.goto(`/t/${createdTenant.id}/overview`);
+  await ownerPage.waitForURL("**/login");
+  await ownerPage
+    .getByLabel("Email address")
+    .fill(`invite-${suffix}@example.test`);
+  await ownerPage.getByLabel("Password", { exact: true }).fill(replacement);
+  await ownerPage.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(ownerPage.locator("p[role=alert]")).toContainText("disabled");
+  await ownerSettings
+    .getByRole("button", { name: "Enable owner login", exact: true })
+    .click();
+  await expect(
+    ownerSettings.getByRole("button", {
+      name: "Disable owner login",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await ownerSettings
+    .getByRole("button", { name: "Disable tenant", exact: true })
+    .click();
+  await expect(
+    ownerSettings.getByRole("button", { name: "Enable tenant", exact: true }),
+  ).toBeVisible();
+  expect(
+    (await admin.tenant.findUniqueOrThrow({ where: { id: createdTenant.id } }))
+      .status,
+  ).toBe("suspended");
+  await ownerSettings
+    .getByRole("button", { name: "Enable tenant", exact: true })
+    .click();
+  await expect(
+    ownerSettings.getByRole("button", { name: "Disable tenant", exact: true }),
+  ).toBeVisible();
   await context.close();
   await page.screenshot({ path: ".data/platform-desktop.png", fullPage: true });
 });

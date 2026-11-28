@@ -2,6 +2,7 @@
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { createOwnerLogin, manageOwnerLogin } from "@/lib/platform-owners";
 import { generateTenantSlug, normalizeDomain } from "@/lib/domains";
 import { db, scoped, audit, type Tx } from "@/lib/db";
 import {
@@ -80,7 +81,7 @@ export async function mutate(_: Result, f: FormData): Promise<Result> {
     let result: Result = { success: "Changes saved." };
     if (op.startsWith("platform.")) {
       const user = await requirePlatform();
-      const invite = await scoped(user.id, "", true, async (tx) => {
+      await scoped(user.id, "", true, async (tx) => {
         if (op === "platform.plan") {
           const existing = await tx.plan.findUnique({
             where: { name: text(f, "name") },
@@ -133,7 +134,6 @@ export async function mutate(_: Result, f: FormData): Promise<Result> {
           });
           await audit(tx, user.id, null, op, text(f, "name"));
         } else if (op === "platform.tenant") {
-          const email = z.email().parse(f.get("email")).toLowerCase();
           const plan = await tx.plan.findUniqueOrThrow({
             where: { id: text(f, "planId") },
           });
@@ -160,9 +160,8 @@ export async function mutate(_: Result, f: FormData): Promise<Result> {
           const branch = await tx.branch.create({
             data: { tenantId: tenant.id, name: "Main branch", code: "MAIN" },
           });
-          let owner = "";
           for (const [name, p] of Object.entries(presets)) {
-            const r = await tx.role.create({
+            await tx.role.create({
               data: {
                 tenantId: tenant.id,
                 name,
@@ -170,13 +169,13 @@ export async function mutate(_: Result, f: FormData): Promise<Result> {
                 permissions: p,
               },
             });
-            if (r.owner) owner = r.id;
           }
-          const link = await invitation(tx, tenant.id, email, owner, [
-            branch.id,
-          ]);
+          await createOwnerLogin(tx, tenant.id, f);
           await audit(tx, user.id, null, op, `Created ${tenant.name}`);
-          return { email, link };
+          result = {
+            success:
+              "Tenant and owner login created. Share the email and password directly with the owner.",
+          };
         } else if (op === "platform.subscription") {
           const id = text(f, "tenantId");
           const plan = await tx.plan.findUniqueOrThrow({
@@ -216,31 +215,59 @@ export async function mutate(_: Result, f: FormData): Promise<Result> {
             },
           });
           await audit(tx, user.id, null, op, text(f, "tenantId"));
-        } else if (op === "platform.reinvite") {
+        } else if (op === "platform.owner-create") {
           const tenantId = text(f, "tenantId");
-          const owner = await tx.role.findFirstOrThrow({
-            where: { tenantId, owner: true },
-          });
-          if (
-            await tx.membership.count({
-              where: { tenantId, roleId: owner.id, active: true },
-            })
-          )
-            throw new Error(
-              "An active owner already exists. Ownership must be transferred inside the workspace.",
-            );
-          const email = z.email().parse(f.get("email")).toLowerCase();
-          const branch = await tx.branch.findFirstOrThrow({
+          await createOwnerLogin(tx, tenantId, f);
+          await audit(tx, user.id, null, op, tenantId);
+          result = { success: "Owner login created. No email was sent." };
+        } else if (op === "platform.owner-login") {
+          const tenantId = text(f, "tenantId");
+          const operation = z
+            .enum(["password", "disable", "enable"])
+            .parse(f.get("operation"));
+          await manageOwnerLogin(
+            tx,
+            tenantId,
+            text(f, "membershipId"),
+            operation,
+            f.get("password"),
+          );
+          await audit(
+            tx,
+            user.id,
+            null,
+            `platform.owner.${operation}`,
+            tenantId,
+          );
+          result = {
+            success:
+              operation === "password"
+                ? "Password updated. Existing sessions and reset links have been revoked."
+                : operation === "disable"
+                  ? "Owner login disabled for this tenant."
+                  : "Owner login enabled.",
+          };
+        } else if (op === "platform.tenant-access") {
+          const tenantId = text(f, "tenantId");
+          const status = z.enum(["active", "suspended"]).parse(f.get("status"));
+          await tx.tenant.update({ where: { id: tenantId }, data: { status } });
+          const members = await tx.membership.findMany({
             where: { tenantId },
+            select: { userId: true },
           });
-          return {
-            email,
-            link: await invitation(tx, tenantId, email, owner.id, [branch.id]),
+          await tx.session.deleteMany({
+            where: { userId: { in: members.map((m) => m.userId) } },
+          });
+          await audit(tx, user.id, null, op, `${tenantId}: ${status}`);
+          result = {
+            success:
+              status === "suspended"
+                ? "Tenant disabled. All tenant access is blocked."
+                : "Tenant enabled.",
           };
         } else throw new Error("Unknown action");
         return null;
       });
-      if (invite) result = await deliver(invite.email, invite.link);
     } else if (op === "appearance") {
       const u = await requireUser();
       const browserCookies = await cookies();

@@ -36,3 +36,9 @@ Validation includes decimal discount/VAT/credit reconciliation, tenant isolation
 - Manage → Custom domain supports saving/replacing, TXT + address verification, DNS status and disconnect. Duplicate hostnames are rejected. A replacement always requires fresh ownership proof.
 - Verified hostnames display the tenant name at login and constrain login/session/membership and tenant routes. Platform administration stays on APP_URL. Existing canonical URLs continue working.
 - Caddy on-demand HTTPS uses a private allowlist endpoint. Six-hour DNS rechecks and seven-day verification leases prevent indefinitely trusting a stale domain. See deploy/README.md for operator setup.
+
+## Direct tenant owner login — 28 November 2026
+
+Platform tenant creation now takes owner name, email and password and atomically provisions the owner membership. No owner invitation or email is sent. Existing accounts are never overwritten during provisioning. Legacy tenants with a pending owner invitation can create a login from tenant management; doing so invalidates pending owner invitations.
+
+Platform administrators can set a new owner password, disable/re-enable an owner's tenant membership, or disable/re-enable the entire tenant. Password changes revoke sessions and reset tokens. Disable actions revoke sessions; disabled memberships cannot access the tenant. Only platform administrators may use these controls; tenant users retain the existing last-owner protections. Password fields offer Show/Hide for the newly entered value; saved passwords remain non-retrievable hashes. Resetting a shared account's password applies everywhere that email is used.

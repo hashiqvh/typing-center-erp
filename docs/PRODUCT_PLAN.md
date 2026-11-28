@@ -83,3 +83,6 @@ Service list links open a read-only detail view with category, location, status,
 
 ## Custom domain revision — 28 November 2026
 Platform administrators can attach one verified custom domain per tenant. Slugs remain internal and automatic. TXT ownership verification, server DNS routing checks, tenant-bound login, approved-domain HTTPS, disconnect/replacement, and periodic re-verification are included. Existing role and branch permissions remain enforced.
+
+## Owner onboarding revision — 28 November 2026
+Tenant owners are provisioned directly with name, email and password by the platform owner. No email is sent for this flow. Platform controls support password replacement, owner-login disable/enable and tenant-wide disable/enable. Existing staff invitations remain supported. Saved password hashes are never displayed; Show/Hide applies only to entered passwords.

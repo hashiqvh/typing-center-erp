@@ -14,6 +14,8 @@ import {
   dateInput,
 } from "@/components/ui";
 import { Form } from "@/components/form";
+import { PasswordField } from "@/components/password-field";
+import { OwnerLoginSettings } from "@/components/owner-login-settings";
 import { DomainSettings } from "@/components/domain-settings";
 export default async function Platform({
   searchParams,
@@ -36,6 +38,14 @@ export default async function Platform({
       include: {
         plan: true,
         customDomain: true,
+        memberships: {
+          where: { role: { owner: true } },
+          select: {
+            id: true,
+            active: true,
+            user: { select: { name: true, email: true } },
+          },
+        },
         _count: {
           select: {
             branches: { where: { active: true } },
@@ -244,7 +254,7 @@ export default async function Platform({
               <summary>
                 {t.name}{" "}
                 <span className="muted">
-                  Manage subscription and owner invitation
+                  Manage subscription and owner login
                 </span>
               </summary>
               <DomainSettings tenantId={t.id} domain={t.customDomain} />
@@ -294,11 +304,11 @@ export default async function Platform({
                   value={dateInput(t.renewsAt)}
                 />
               </Form>
-              <Form label="Send owner invitation" className="grid-form">
-                <Hidden name="op" value="platform.reinvite" />
-                <Hidden name="tenantId" value={t.id} />
-                <Field label="Owner email" name="email" type="email" />
-              </Form>
+              <OwnerLoginSettings
+                tenantId={t.id}
+                owners={t.memberships}
+                status={t.status}
+              />
             </details>
           ))}
         </>
@@ -306,9 +316,9 @@ export default async function Platform({
       {creatingTenant && (
         <Panel
           title="Create a tenant"
-          description="We’ll create its main branch, preset roles, and owner invitation. Add an optional domain now, then verify its DNS in tenant management."
+          description="We’ll create its main branch, preset roles, and owner login. Add an optional domain now, then verify its DNS in tenant management."
         >
-          <Form label="Create tenant & invite owner" className="grid-form">
+          <Form label="Create tenant" className="grid-form">
             <Hidden name="op" value="platform.tenant" />
             <Field label="Business name" name="name" />
             <Field
@@ -316,7 +326,9 @@ export default async function Platform({
               name="customDomain"
               required={false}
             />
+            <Field label="Owner name" name="ownerName" />
             <Field label="Owner email" name="email" type="email" />
+            <PasswordField />
             <label className="field">
               Plan
               <select aria-label="Plan" name="planId" required>

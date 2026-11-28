@@ -2752,3 +2752,6 @@ input[type="file"]::file-selector-button:hover {
 
 .tenant-domain-settings { margin: 20px 0; padding-bottom: 20px; border-bottom: 1px solid var(--border); }
 .domain-record-value { overflow-wrap: anywhere; }
+.password-entry { display: flex; gap: 8px; align-items: center; }
+.password-entry input { flex: 1; min-width: 0; }
+.password-entry button { flex-shrink: 0; }

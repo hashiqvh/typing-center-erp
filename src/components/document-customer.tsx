@@ -59,6 +59,9 @@ export function DocumentCustomer({
           disabled={!customer}
         >
           <option value="new">Add applicant</option>
+          {applicant !== "new" && !rows.some((a) => a.id === applicant) && (
+            <option value={applicant}>Selected applicant</option>
+          )}
           {rows.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}

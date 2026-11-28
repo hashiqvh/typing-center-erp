@@ -595,7 +595,15 @@ test("bank details, service quotation discounts and personal profile", async ({
     ".data/milestone2/draft-quotation.pdf",
     await draftPdf.body(),
   );
+  // The saved applicant must remain submitted even before its lookup resolves.
+  await page.route("**/lookups?type=applicants*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
   await page.getByRole("link", { name: "Edit draft", exact: true }).click();
+  await expect(page.getByLabel("Applicant", { exact: true })).not.toHaveValue(
+    "new",
+  );
   await expect(
     page.getByLabel("Overall discount (AED)", { exact: true }),
   ).toHaveValue("15.00");

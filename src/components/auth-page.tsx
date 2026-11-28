@@ -4,10 +4,12 @@ export function AuthPage({
   title,
   description,
   children,
+  tenantDomain = false,
 }: {
   title: string;
   description: string;
   children: React.ReactNode;
+  tenantDomain?: boolean;
 }) {
   return (
     <main id="main-content" className="auth">
@@ -43,7 +45,9 @@ export function AuthPage({
           {children}
           <div className="auth-links">
             <Link href="/login">Workspace sign-in</Link>
-            <Link href="/platform/login">Platform sign-in</Link>
+            {!tenantDomain && (
+              <Link href="/platform/login">Platform sign-in</Link>
+            )}
           </div>
         </div>
       </div>

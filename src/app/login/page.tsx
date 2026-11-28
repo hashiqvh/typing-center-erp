@@ -3,11 +3,16 @@ import { AuthPage } from "@/components/auth-page";
 import { Form } from "@/components/form";
 import { Field, Hidden } from "@/components/ui";
 import { login } from "../auth-actions";
-export default function Login() {
+import { requestDomain } from "@/lib/request-domain";
+export default async function Login() {
+  const domain = await requestDomain();
   return (
     <AuthPage
-      title="Welcome back"
-      description="Sign in to your typing center."
+      title={domain ? domain.name : "Welcome back"}
+      description={
+        domain ? `Sign in to ${domain.name}.` : "Sign in to your typing center."
+      }
+      tenantDomain={!!domain}
     >
       <Form action={login} label="Sign in">
         <Hidden name="portal" value="tenant" />

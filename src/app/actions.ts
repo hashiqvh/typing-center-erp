@@ -2,6 +2,7 @@
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { generateTenantSlug, normalizeDomain } from "@/lib/domains";
 import { db, scoped, audit, type Tx } from "@/lib/db";
 import {
   requirePlatform,
@@ -139,11 +140,19 @@ export async function mutate(_: Result, f: FormData): Promise<Result> {
           const tenant = await tx.tenant.create({
             data: {
               name: text(f, "name"),
-              slug: z
-                .string()
-                .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-                .max(60)
-                .parse(f.get("slug")),
+              slug: generateTenantSlug(text(f, "name")),
+              ...(String(f.get("customDomain") ?? "").trim()
+                ? {
+                    customDomain: {
+                      create: {
+                        hostname: normalizeDomain(
+                          String(f.get("customDomain")),
+                        ),
+                        verificationToken: token(),
+                      },
+                    },
+                  }
+                : {}),
               planId: plan.id,
               renewsAt: date(f, "renewsAt"),
             },

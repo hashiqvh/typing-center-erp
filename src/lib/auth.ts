@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { db, scoped, type Tx } from "./db";
 import { digest, token } from "./crypto";
 import { can, writable, type Permission } from "./permissions";
+import { requestDomain } from "./request-domain";
 export async function session() {
   const raw = (await cookies()).get("erp_session")?.value;
   if (!raw) return null;
@@ -10,7 +11,20 @@ export async function session() {
     where: { id: digest(raw) },
     include: { user: true },
   });
-  return s && s.expiresAt > new Date() ? s : null;
+  if (!s || s.expiresAt <= new Date()) return null;
+  const domain = await requestDomain();
+  if (domain) {
+    if (s.user.platform) return null;
+    const member = await scoped(s.userId, domain.tenantId, false, (tx) =>
+      tx.membership.findUnique({
+        where: {
+          tenantId_userId: { tenantId: domain.tenantId, userId: s.userId },
+        },
+      }),
+    );
+    if (!member?.active) return null;
+  }
+  return s;
 }
 export async function requireUser() {
   const s = await session();
@@ -20,6 +34,7 @@ export async function requireUser() {
   return s.user;
 }
 export async function requirePlatform() {
+  if (await requestDomain()) throw new Error("Use the main platform domain");
   const u = await requireUser();
   if (!u.platform) throw new Error("Platform access required");
   return u;
@@ -53,6 +68,9 @@ export async function tenantAccess<T>(
   write: boolean,
   fn: (tx: Tx, ctx: Awaited<ReturnType<typeof getContext>>) => Promise<T>,
 ) {
+  const domain = await requestDomain();
+  if (domain && domain.tenantId !== tenantId)
+    throw new Error("Business does not match this domain");
   const user = await requireUser();
   if (user.platform) throw new Error("Use the platform portal");
   return scoped(user.id, tenantId, false, async (tx) => {

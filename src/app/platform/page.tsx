@@ -14,7 +14,7 @@ import {
   dateInput,
 } from "@/components/ui";
 import { Form } from "@/components/form";
-import { TenantNameFields } from "@/components/tenant-name-fields";
+import { DomainSettings } from "@/components/domain-settings";
 export default async function Platform({
   searchParams,
 }: {
@@ -35,6 +35,7 @@ export default async function Platform({
     tenants: await tx.tenant.findMany({
       include: {
         plan: true,
+        customDomain: true,
         _count: {
           select: {
             branches: { where: { active: true } },
@@ -198,7 +199,6 @@ export default async function Platform({
                       <tr key={t.id}>
                         <td>
                           <strong>{t.name}</strong>
-                          <small>{t.slug}</small>
                         </td>
                         <td>{t.plan.name}</td>
                         <td>
@@ -247,6 +247,7 @@ export default async function Platform({
                   Manage subscription and owner invitation
                 </span>
               </summary>
+              <DomainSettings tenantId={t.id} domain={t.customDomain} />
               <Form className="grid-form">
                 <Hidden name="op" value="platform.subscription" />
                 <Hidden name="tenantId" value={t.id} />
@@ -305,11 +306,16 @@ export default async function Platform({
       {creatingTenant && (
         <Panel
           title="Create a tenant"
-          description="We’ll create its main branch, preset roles, and owner invitation."
+          description="We’ll create its main branch, preset roles, and owner invitation. Add an optional domain now, then verify its DNS in tenant management."
         >
           <Form label="Create tenant & invite owner" className="grid-form">
             <Hidden name="op" value="platform.tenant" />
-            <TenantNameFields />
+            <Field label="Business name" name="name" />
+            <Field
+              label="Custom domain (optional)"
+              name="customDomain"
+              required={false}
+            />
             <Field label="Owner email" name="email" type="email" />
             <label className="field">
               Plan

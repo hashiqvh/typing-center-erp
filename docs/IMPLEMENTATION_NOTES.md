@@ -29,3 +29,10 @@ Package headings show the package name; item fields show only the subservice nam
 The employee list has an Add employee action that opens a separate basic-details form. Saving opens the employee profile. Identity and insurance details are added afterward: passport, Emirates ID, visa type, labour card, insurance policy, issuing authority/provider, issue/expiry dates and notes. Renewals can be added as new records, while corrections can edit an existing record. Employment status (probation/permanent/contract) and probation end date are distinct from visa type. Records remain tenant- and branch-scoped under `employees.manage`; staff login linking retains `users.manage` checks. Migration `202611270018_employee_documents` adds employee documents with RLS and a composite employee foreign key.
 
 Validation includes decimal discount/VAT/credit reconciliation, tenant isolation, immutable documents, paid issuance rollback/idempotency, employee document date validation and permissions, and browser flows for save navigation, PDF previews, automatic receipts, employee onboarding, branch selection and profiles. The ten-item Ajman package sample fits on one A4 page with the separate overall discount.
+
+## Tenant custom domains — 28 November 2026
+
+- Platform tenant creation accepts an optional custom hostname; slug generation is internal, normalized and collision-resistant.
+- Manage → Custom domain supports saving/replacing, TXT + address verification, DNS status and disconnect. Duplicate hostnames are rejected. A replacement always requires fresh ownership proof.
+- Verified hostnames display the tenant name at login and constrain login/session/membership and tenant routes. Platform administration stays on APP_URL. Existing canonical URLs continue working.
+- Caddy on-demand HTTPS uses a private allowlist endpoint. Six-hour DNS rechecks and seven-day verification leases prevent indefinitely trusting a stale domain. See deploy/README.md for operator setup.

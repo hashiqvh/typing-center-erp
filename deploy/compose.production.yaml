@@ -31,6 +31,7 @@ services:
       DIRECT_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/typing_center_erp
       AUTH_SECRET: ${AUTH_SECRET:?required}
       APP_URL: ${APP_URL:?required}
+      CUSTOM_DOMAIN_IPV4: ${CUSTOM_DOMAIN_IPV4:?required}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
     volumes:
@@ -43,6 +44,7 @@ services:
       DATABASE_URL: postgresql://typing_erp_app:${APP_DB_PASSWORD}@db:5432/typing_center_erp
       AUTH_SECRET: ${AUTH_SECRET:?required}
       APP_URL: ${APP_URL:?required}
+      CUSTOM_DOMAIN_IPV4: ${CUSTOM_DOMAIN_IPV4:?required}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
     volumes:

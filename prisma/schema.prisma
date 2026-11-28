@@ -37,7 +37,20 @@ model Plan {
  storageMb Int
  tenants Tenant[]
 }
+model TenantDomain {
+ id String @id @default(cuid())
+ tenantId String @unique
+ tenant Tenant @relation(fields:[tenantId], references:[id], onDelete:Cascade)
+ hostname String @unique
+ verificationToken String
+ verifiedAt DateTime?
+ verifiedUntil DateTime?
+ lastCheckedAt DateTime?
+ lastError String?
+ createdAt DateTime @default(now())
+}
 model Tenant {
+ customDomain TenantDomain?
  workflowSettings Json @default("{}")
 
  storageUsedBytes BigInt @default(0)

@@ -8,3 +8,5 @@ REVOKE ALL ON "_prisma_migrations" FROM typing_erp_app;
 REVOKE UPDATE, DELETE ON "Receipt", "Allocation", "PaymentAdjustment", "Operation", "JobEvent" FROM typing_erp_app;
 
 REVOKE UPDATE, DELETE ON "MoneyEntry", "MoneyTransfer", "ExpensePayment", "ExpenseCredit", "ExpenseFile" FROM typing_erp_app;
+
+GRANT EXECUTE ON FUNCTION lookup_tenant_domain(text) TO typing_erp_app;

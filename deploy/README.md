@@ -35,3 +35,15 @@ Connect your database client to `127.0.0.1:15432`, database `typing_center_erp`.
 Production begins empty; demo data is never seeded. Create the initial platform administrator through `scripts/create-admin.ts` in the tools container with credentials supplied via environment. Use the platform console to configure plans and create real businesses.
 
 Configure SMTP_URL/MAIL_FROM on the server to enable email. The per-tenant notification worker is documented in `docs/BLUEPRINT_IMPLEMENTATION.md`; no emails are sent until configured. Schedule workers independently of web requests, with only one worker per tenant at a time.
+
+## Tenant custom domains
+
+Set `CUSTOM_DOMAIN_IPV4=116.202.101.82` in the server `.env`. The main APP_URL/SITE_HOST stays `erp.heyinler.com`; platform administration, invitations and password-reset emails keep using that canonical origin. Tenant login cookies are host-only, so users sign in separately on their custom domain. No cross-domain session sharing is enabled.
+
+In Platform → Tenants, create a tenant with an optional domain or expand Manage → Custom domain. Slugs are generated on the server and no longer entered manually. Each tenant has one globally unique domain. Add the exact TXT ownership record and either CNAME to the main host or A to the configured IPv4. Remove conflicting A/AAAA records and use DNS-only mode. Click Verify connection; only verified, active tenants pass Caddy's HTTPS permission check. Certificates are obtained on the first HTTPS visit and renewed by Caddy. DNS propagation, CAA restrictions and ACME rate limits can delay issuance; “DNS verified” is not a claim that a certificate has already been issued.
+
+The internal `/api/internal/domain-allowed` endpoint must remain blocked at the public proxy. It is called only over Docker's private network. Caddy enforces SNI/Host agreement. Unknown/expired domains and cross-tenant routes fail closed; branch/role checks still apply to every operation. The minimal SECURITY DEFINER routing function returns only the verified tenant ID and public name. Domain records and verification tokens remain platform-only under RLS.
+
+Install `deploy/reverify-domains.sh` as `/usr/local/sbin/typing-erp-domains` and run it every six hours using root cron. It uses the deployed tools image and runtime DB role. Successful DNS checks grant a seven-day routing lease; failures revoke routing immediately and remain eligible for later automatic retries. If the worker stops, leases expire after seven days. Keep the TXT record in DNS. Disconnecting or changing a domain immediately removes its app access (a previously issued certificate may remain in Caddy storage).
+
+When updating host configuration, copy the reviewed Compose/Caddy files to `/opt/typing-center-erp`, validate the Caddyfile, recreate the proxy to load mount changes, and install the recheck cron. GitHub image deployments do not automatically copy host configuration files.

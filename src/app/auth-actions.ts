@@ -14,6 +14,7 @@ import {
 import { newSession, session, rateLimit } from "@/lib/auth";
 import { sendMail, appUrl } from "@/lib/mail";
 import { z } from "zod";
+import { requestDomain } from "@/lib/request-domain";
 export type Result = { error?: string; success?: string; link?: string };
 export async function login(_: Result, form: FormData): Promise<Result> {
   let target = "/workspaces";
@@ -31,8 +32,26 @@ export async function login(_: Result, form: FormData): Promise<Result> {
           ? "Use a platform administrator account."
           : "Use the platform sign-in for this account.",
       };
+    const domain = await requestDomain();
+    if (domain) {
+      if (u.platform)
+        return { error: "Use the main platform domain for administration." };
+      const member = await scoped(u.id, domain.tenantId, false, (tx) =>
+        tx.membership.findUnique({
+          where: {
+            tenantId_userId: { tenantId: domain.tenantId, userId: u.id },
+          },
+        }),
+      );
+      if (!member?.active)
+        return { error: "You do not have access to this typing center." };
+    }
     await newSession(u.id);
-    target = u.platform ? "/mfa" : "/workspaces";
+    target = domain
+      ? `/t/${domain.tenantId}/overview`
+      : u.platform
+        ? "/mfa"
+        : "/workspaces";
   } catch {
     return { error: "Sign-in failed. Check your details, or try again later." };
   }
@@ -151,6 +170,9 @@ export async function acceptInvite(_: Result, f: FormData): Promise<Result> {
       { tenantId: string; email: string }[]
     >`SELECT * FROM lookup_invitation(${digest(raw)})`;
     if (!found[0]) throw new Error("Invitation expired or already accepted");
+    const domain = await requestDomain();
+    if (domain && domain.tenantId !== found[0].tenantId)
+      throw new Error("Use the main ERP domain to accept this invitation.");
     await scoped("", found[0].tenantId, false, async (tx) => {
       const invite = await tx.invitation.findUniqueOrThrow({
         where: { tokenHash: digest(raw) },

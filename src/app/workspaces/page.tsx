@@ -4,8 +4,11 @@ import { requireUser } from "@/lib/auth";
 import { scoped } from "@/lib/db";
 import { Heading, Badge } from "@/components/ui";
 import { logout } from "../auth-actions";
+import { requestDomain } from "@/lib/request-domain";
 export default async function Workspaces() {
   const u = await requireUser();
+  const domain = await requestDomain();
+  if (domain) redirect(`/t/${domain.tenantId}/overview`);
   if (u.platform) redirect("/platform");
   const memberships = await scoped(u.id, "", false, (tx) =>
     tx.membership.findMany({ where: { userId: u.id, active: true } }),

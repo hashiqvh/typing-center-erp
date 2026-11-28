@@ -2,6 +2,8 @@ import { test, expect } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { randomUUID } from "node:crypto";
+import { createServer, request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import * as OTPAuth from "otpauth";
 import { hashPassword } from "../../src/lib/crypto";
 import { presets } from "../../src/lib/permissions";
@@ -287,17 +289,10 @@ test("platform MFA enrollment, tenant onboarding and single-use owner invitation
   await form
     .getByLabel("Business name", { exact: true })
     .fill(`Onboard ${suffix}`);
-  await expect(form.getByLabel("Workspace slug")).toHaveValue(
-    `onboard-${suffix}`,
-  );
-  await form.getByLabel("Workspace slug").fill(`custom-${suffix}`);
+  await expect(form.getByLabel("Workspace slug")).toHaveCount(0);
   await form
-    .getByLabel("Business name", { exact: true })
-    .fill(`Onboard updated ${suffix}`);
-  await expect(form.getByLabel("Workspace slug")).toHaveValue(
-    `custom-${suffix}`,
-  );
-  await form.getByLabel("Workspace slug").fill(`onboard-${suffix}`);
+    .getByLabel("Custom domain (optional)")
+    .fill(`onboard-${suffix}.example.com`);
   await form.getByLabel("Owner email").fill(`invite-${suffix}@example.test`);
   await form.getByLabel("Plan", { exact: true }).selectOption(planId);
   await form
@@ -306,6 +301,49 @@ test("platform MFA enrollment, tenant onboarding and single-use owner invitation
   const invite = form.locator(".invite-link a");
   await expect(invite).toBeVisible();
   const url = await invite.getAttribute("href");
+  const createdTenant = await admin.tenant.findFirstOrThrow({
+    where: { name: `Onboard ${suffix}` },
+    include: { customDomain: true },
+  });
+  expect(createdTenant.slug).toMatch(
+    new RegExp(`^onboard-${suffix}-[a-f0-9]{12}$`),
+  );
+  expect(createdTenant.customDomain?.hostname).toBe(
+    `onboard-${suffix}.example.com`,
+  );
+  await page.getByRole("link", { name: "Back to tenants" }).click();
+  const tenantDetails = page.locator(`#tenant-${createdTenant.id}`);
+  await tenantDetails.locator("summary").click();
+  const domainSettings = tenantDetails.getByRole("region", {
+    name: "Custom domain",
+    exact: true,
+  });
+  await expect(
+    domainSettings.getByText("Pending verification", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    domainSettings.getByText(`_counter-verify.onboard-${suffix}.example.com`, {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await domainSettings
+    .getByLabel("Domain name", { exact: true })
+    .fill(`updated-${suffix}.example.com`);
+  await domainSettings
+    .getByRole("button", { name: "Save domain", exact: true })
+    .click();
+  await expect(
+    domainSettings.getByText(`_counter-verify.updated-${suffix}.example.com`, {
+      exact: true,
+    }),
+  ).toBeVisible();
+  const updatedDomain = await admin.tenantDomain.findUniqueOrThrow({
+    where: { tenantId: createdTenant.id },
+  });
+  expect(updatedDomain.verificationToken).not.toBe(
+    createdTenant.customDomain?.verificationToken,
+  );
+  expect(updatedDomain.verifiedUntil).toBeNull();
   const context = await browser.newContext();
   const invitePage = await context.newPage();
   await invitePage.goto(url!.replace("localhost", "127.0.0.1"));
@@ -444,4 +482,117 @@ test("platform may defer initial MFA setup, enable it later, and cannot skip an 
     0,
   );
   await context.close();
+});
+
+test("custom domains bind login, sessions, tenant paths and platform access", async ({
+  browser,
+  request,
+}) => {
+  const hostname = `portal-${suffix}.example.com`;
+  await admin.tenantDomain.create({
+    data: { tenantId, hostname, verificationToken: "browser-test-token" },
+  });
+  // This local gateway simulates Caddy preserving a custom Host and browser Origin.
+  const gateway = createServer((req, res) => {
+    const upstream = httpRequest(
+      {
+        hostname: "127.0.0.1",
+        port: 3000,
+        path: req.url,
+        method: req.method,
+        headers: {
+          ...req.headers,
+          host: hostname,
+          "x-forwarded-host": hostname,
+          ...(req.headers.origin ? { origin: `http://${hostname}` } : {}),
+        },
+      },
+      (incoming) => {
+        res.writeHead(incoming.statusCode ?? 502, incoming.headers);
+        incoming.pipe(res);
+      },
+    );
+    upstream.on("error", () => {
+      res.writeHead(502);
+      res.end();
+    });
+    req.pipe(upstream);
+  });
+  await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`;
+  await admin.user.create({
+    data: {
+      name: "Other tenant user",
+      email: `outsider-${suffix}@example.test`,
+      password: hashPassword(password),
+    },
+  });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  try {
+    expect((await request.get(`${base}/login`)).status()).toBe(421);
+    expect(
+      (
+        await request.get(`/api/internal/domain-allowed?domain=${hostname}`)
+      ).status(),
+    ).toBe(403);
+    await admin.tenantDomain.update({
+      where: { tenantId },
+      data: {
+        verifiedAt: new Date(),
+        verifiedUntil: new Date(Date.now() + 86400000),
+      },
+    });
+    expect(
+      (
+        await request.get(`/api/internal/domain-allowed?domain=${hostname}`)
+      ).status(),
+    ).toBe(204);
+    await page.goto(`${base}/login`);
+    await expect(
+      page.getByRole("heading", {
+        name: `Browser Center ${suffix}`,
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Platform sign-in" }),
+    ).toHaveCount(0);
+    await page
+      .getByLabel("Email address")
+      .fill(`outsider-${suffix}@example.test`);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("alert")).toContainText(
+      "You do not have access to this typing center.",
+    );
+    await page.getByLabel("Email address").fill(ownerEmail);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.waitForURL(`**/t/${tenantId}/overview`);
+    expect((await context.request.get(`${base}/platform`)).status()).toBe(403);
+    expect(
+      (await context.request.get(`${base}/t/${otherId}/overview`)).status(),
+    ).toBe(403);
+    const workspaces = await context.request.get(`${base}/workspaces`, {
+      maxRedirects: 0,
+    });
+    expect(workspaces.headers().location).toBe(`/t/${tenantId}/overview`);
+    await admin.tenantDomain.update({
+      where: { tenantId },
+      data: { verifiedUntil: new Date(0) },
+    });
+    expect(
+      (await context.request.get(`${base}/t/${tenantId}/overview`)).status(),
+    ).toBe(421);
+    expect(
+      (
+        await request.get(`/api/internal/domain-allowed?domain=${hostname}`)
+      ).status(),
+    ).toBe(403);
+  } finally {
+    await context.close();
+    await new Promise<void>((resolve) => gateway.close(() => resolve()));
+    await admin.tenantDomain.deleteMany({ where: { tenantId } });
+  }
 });

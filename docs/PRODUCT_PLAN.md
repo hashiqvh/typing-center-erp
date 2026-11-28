@@ -50,7 +50,7 @@ Actions: view/create/edit drafts/issue/collect/approve/reverse/export/manage. Se
 Test tenant/branch isolation across URLs/actions/search/files/exports/jobs; role changes and privilege escalation; duplicate/concurrent financial writes; immutable issued snapshots; quote conversion/payment reconciliation; approval separation; close locking; commission adjustments; subscriptions and quotas; Arabic and multi-page PDFs; backup restore. Monitor failures, failed jobs, storage and backups. Deliver all four milestones before broad launch.
 
 ## Deferred
-Full accounting/general ledger, payroll, inventory, self-service paid signup, customer portal, Arabic UI, government integrations, tax filing/e-invoicing integrations, WhatsApp/SMS, custom domains, mobile apps.
+Full accounting/general ledger, payroll, inventory, self-service paid signup, customer portal, Arabic UI, government integrations, tax filing/e-invoicing integrations, WhatsApp/SMS, mobile apps.
 
 ## Accepted revision — 27 November 2026
 The platform owner requested a Skip for now option during initial two-step verification setup. This is implemented as a password-authenticated session with enrollment deferred, not as verified MFA. Enabled accounts still require a code, and deferred sessions lose their bypass as soon as MFA is enabled.
@@ -80,3 +80,6 @@ For packages, estimated amount equals the sum of item amounts before VAT. The ed
 
 ## Service detail navigation — 27 November 2026
 Service list links open a read-only detail view with category, location, status, charges/package items, VAT totals and document requirements. Single-service cost remains permission-gated. Edit service is shown only with services.manage and a writable subscription; edit/new URLs enforce services.manage on the server, and saves retain the existing write permission/subscription checks.
+
+## Custom domain revision — 28 November 2026
+Platform administrators can attach one verified custom domain per tenant. Slugs remain internal and automatic. TXT ownership verification, server DNS routing checks, tenant-bound login, approved-domain HTTPS, disconnect/replacement, and periodic re-verification are included. Existing role and branch permissions remain enforced.

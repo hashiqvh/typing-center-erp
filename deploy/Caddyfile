@@ -1,4 +1,26 @@
-{$SITE_HOST} {
+{
+    on_demand_tls {
+        ask http://app:3000/api/internal/domain-allowed
+    }
+    servers {
+        strict_sni_host on
+    }
+}
+
+(erp) {
+    @internal path /api/internal/*
+    respond @internal 404
     encode zstd gzip
     reverse_proxy app:3000
+}
+
+{$SITE_HOST} {
+    import erp
+}
+
+https:// {
+    tls {
+        on_demand
+    }
+    import erp
 }

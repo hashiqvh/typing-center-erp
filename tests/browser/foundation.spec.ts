@@ -366,8 +366,10 @@ test("tenant tampering, quota enforcement, team access and last-owner protection
     input.name = "id";
     input.value = id;
     el.append(input);
+    // Submit the tampered payload atomically before a pending React refresh
+    // can restore the hidden operation field to the normal invite action.
+    (el as HTMLFormElement).requestSubmit();
   }, owner.id);
-  await invite.getByRole("button", { name: "Send invitation" }).click();
   await expect(invite.locator("p[role=alert]")).toContainText(
     "Use ownership transfer",
   );

@@ -75,7 +75,6 @@ export const sections: {
   },
   { key: "branches", label: "Branches", permission: "branches.view" },
   { key: "employees", label: "Employees", permission: "employees.manage" },
-  { key: "team", label: "Team members", permission: "users.manage" },
   { key: "roles", label: "Roles & permissions", permission: "roles.manage" },
   { key: "bank-details", label: "Bank details", permission: "settings.manage" },
   { key: "branding", label: "Brand & settings", permission: "settings.manage" },

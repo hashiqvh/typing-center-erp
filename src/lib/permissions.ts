@@ -21,7 +21,7 @@ export const permissions = {
   "dashboard.view": "View workspace overview",
   "branches.view": "View assigned branches",
   "branches.manage": "Manage branches",
-  "users.manage": "Manage team and invitations",
+  "users.manage": "Manage staff logins and access",
   "roles.manage": "Manage custom roles",
   "settings.manage": "Manage company branding",
   "subscription.view": "View subscription",

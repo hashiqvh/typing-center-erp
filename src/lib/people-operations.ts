@@ -1,3 +1,4 @@
+import { saveEmployeeLogin } from "./employee-login";
 import { z } from "zod";
 import type { Tx } from "./db";
 import type { TenantContext } from "./auth";
@@ -10,6 +11,7 @@ import {
 import type { Permission } from "./permissions";
 export const peoplePermissions: Record<string, Permission> = {
   "customer.document": "documents.upload",
+  "employee.login": "users.manage",
   "employee.save": "employees.manage",
   "employee.document": "employees.manage",
 };
@@ -37,6 +39,7 @@ export async function runPeople(
   op: string,
   f: FormData,
 ) {
+  if (op === "employee.login") return saveEmployeeLogin(tx, ctx, f);
   const tenantId = ctx.tenant.id;
   if (op === "customer.document") {
     permitted(ctx, "documents.view");
@@ -177,7 +180,9 @@ export async function runPeople(
       include: { role: true },
     });
     if (oldMember.role.owner)
-      throw new Error("Manage owner access in Team members");
+      throw new Error(
+        "Owner access cannot be changed through an employee record",
+      );
     await tx.membership.update({
       where: { id: oldMember.id },
       data: { active: false },

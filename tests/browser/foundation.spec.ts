@@ -99,6 +99,8 @@ test.afterAll(async () => {
     },
   });
   await admin.invitation.deleteMany({ where: { tenantId: { in: ids } } });
+  await admin.operation.deleteMany({ where: { tenantId: { in: ids } } });
+  await admin.employee.deleteMany({ where: { tenantId: { in: ids } } });
   await admin.membership.deleteMany({ where: { tenantId: { in: ids } } });
   await admin.role.deleteMany({ where: { tenantId: { in: ids } } });
   await admin.branch.deleteMany({ where: { tenantId: { in: ids } } });
@@ -456,47 +458,57 @@ test("tenant tampering, quota enforcement, team access and last-owner protection
     "Branch limit reached",
   );
   await admin.plan.update({ where: { id: planId }, data: { maxBranches: 5 } });
-  await page.goto(`/t/${tenantId}/team`);
-  const cashier = page
-    .locator("details.panel")
-    .filter({ has: page.locator("summary").filter({ hasText: "Cashier" }) })
-    .first();
-  await cashier.locator("summary").first().click();
-  await cashier.getByLabel("Active membership").uncheck();
-  await cashier
-    .getByRole("button", { name: "Save changes", exact: true })
-    .click();
-  await expect(
-    cashier.getByText("Changes saved.", { exact: true }),
-  ).toBeVisible();
   const user = await admin.user.findUniqueOrThrow({
     where: { email: cashierEmail },
   });
+  const membership = await admin.membership.findUniqueOrThrow({
+    where: { tenantId_userId: { tenantId, userId: user.id } },
+  });
+  const employee = await admin.employee.create({
+    data: {
+      tenantId,
+      branchId: membership.branchIds[0],
+      userId: user.id,
+      name: "Cashier employee",
+      staffNumber: "CASH",
+      jobTitle: "Cashier",
+    },
+  });
+  await page.goto(`/t/${tenantId}/team`);
+  await expect(page).toHaveURL(`/t/${tenantId}/employees`);
+  await expect(
+    page.getByRole("link", { name: "Team members", exact: true }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("link", { name: "Cashier employee", exact: true })
+    .click();
+  const access = page.locator("form").filter({
+    has: page.getByRole("button", { name: "Save login access", exact: true }),
+  });
+  await access.getByLabel("Login status").selectOption("false");
+  await access
+    .getByRole("button", { name: "Save login access", exact: true })
+    .click();
+  await expect(
+    access.getByText("Staff access saved. Previous sessions signed out.", {
+      exact: true,
+    }),
+  ).toBeVisible();
   expect(await admin.session.count({ where: { userId: user.id } })).toBe(0);
   const owner = await admin.membership.findFirstOrThrow({
     where: { tenantId, user: { email: ownerEmail } },
   });
-  const invite = page
-    .locator("form")
-    .filter({ has: page.getByRole("button", { name: "Send invitation" }) });
-  await invite
-    .getByLabel("Email address")
-    .fill(`blocked-${suffix}@example.test`);
-  await invite.getByLabel("Main branch", { exact: true }).check();
-  await invite.evaluate((el, id) => {
-    (el.querySelector("input[name=op]") as HTMLInputElement).value =
-      "member.save";
-    const input = document.createElement("input");
-    input.type = "hidden";
-    input.name = "id";
-    input.value = id;
-    el.append(input);
-    // Submit the tampered payload atomically before a pending React refresh
-    // can restore the hidden operation field to the normal invite action.
+  await access.evaluate((el, roleId) => {
+    const select = el.querySelector(
+      'select[name="roleId"]',
+    ) as HTMLSelectElement;
+    const option = new Option("Owner", roleId);
+    select.add(option);
+    select.value = roleId;
     (el as HTMLFormElement).requestSubmit();
-  }, owner.id);
-  await expect(invite.locator("p[role=alert]")).toContainText(
-    "Use ownership transfer",
+  }, owner.roleId);
+  await expect(access.locator("p[role=alert]")).toContainText(
+    "Choose a staff role",
   );
 });
 
@@ -663,5 +675,98 @@ test("custom domains bind login, sessions, tenant paths and platform access", as
     await context.close();
     await new Promise<void>((resolve) => gateway.close(() => resolve()));
     await admin.tenantDomain.deleteMany({ where: { tenantId } });
+  }
+});
+
+test("owner creates staff login from Employees; staff is limited to its role and branch", async ({
+  page,
+  browser,
+}) => {
+  await login(page, ownerEmail);
+  await page.goto(`/t/${tenantId}/employees?id=new`);
+  await page
+    .getByLabel("Employee name", { exact: true })
+    .fill("Login test staff");
+  await page.getByLabel("Staff number", { exact: true }).fill("LOGIN-TEST");
+  await page.getByLabel("Job title", { exact: true }).fill("Typist");
+  await page
+    .getByRole("button", { name: "Save employee", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Login & permissions", exact: true }),
+  ).toBeVisible();
+  const employeeUrl = page.url();
+  const form = page.locator("form").filter({
+    has: page.getByRole("button", {
+      name: "Create staff login",
+      exact: true,
+    }),
+  });
+  const email = `staff-login-${suffix}@example.test`;
+  await form.getByLabel("Login email", { exact: true }).fill(email);
+  await form.getByLabel("Staff password", { exact: true }).fill(password);
+  await form.getByRole("button", { name: "Show staff password" }).click();
+  await expect(
+    form.getByLabel("Staff password", { exact: true }),
+  ).toHaveAttribute("type", "text");
+  await form
+    .getByRole("button", { name: "Create staff login", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Save login access", exact: true }),
+  ).toBeVisible();
+  const member = await admin.membership.findFirstOrThrow({
+    where: { tenantId, user: { email } },
+  });
+  expect(member.branchIds).toHaveLength(1);
+  await page
+    .getByRole("button", { name: "Sign out", exact: true })
+    .press("Enter");
+  await expect(page).toHaveURL(/\/login$/);
+  await page.goto(`/t/${tenantId}/overview`);
+  await expect(page).toHaveURL(/\/login/);
+  await login(page, email);
+  await page.goto(`/t/${tenantId}/overview`);
+  await expect(
+    page.getByRole("link", { name: "Customers", exact: true }),
+  ).toBeVisible();
+  for (const name of [
+    "Team members",
+    "Employees",
+    "Roles & permissions",
+    "Expenses",
+    "Payments",
+  ])
+    await expect(page.getByRole("link", { name, exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Switch branch", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(page.locator(".sidebar-bottom")).toContainText("Main branch");
+  await page.goto(`/t/${tenantId}/customers?id=new`);
+  await expect(
+    page.getByRole("heading", { name: "New customer", exact: true }),
+  ).toBeVisible();
+  await page.goto(`/t/${tenantId}/roles`);
+  await expect(
+    page.getByText("This workspace could not be opened.", { exact: true }),
+  ).toBeVisible();
+  const ownerContext = await browser.newContext();
+  const ownerPage = await ownerContext.newPage();
+  try {
+    await login(ownerPage, ownerEmail);
+    await ownerPage.goto(employeeUrl);
+    await ownerPage.getByLabel("Login status").selectOption("false");
+    await ownerPage
+      .getByRole("button", { name: "Save login access", exact: true })
+      .click();
+    await expect(
+      ownerPage.getByText("Staff access saved. Previous sessions signed out.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await page.goto(`/t/${tenantId}/overview`);
+    await expect(page).toHaveURL(/\/login/);
+  } finally {
+    await ownerContext.close();
   }
 });

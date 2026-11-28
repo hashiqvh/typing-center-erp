@@ -10,7 +10,7 @@ import { EmployeesPage } from "@/components/employees-page";
 import { FinancePage } from "@/components/finance-page";
 import { financeSections } from "@/lib/navigation";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { tenantAccess, requireUser } from "@/lib/auth";
 import { can, permissions, type Permission, writable } from "@/lib/permissions";
 import {
@@ -56,6 +56,7 @@ export default async function Workspace({
 }) {
   const { tenantId, section } = await params;
   const query = await searchParams;
+  if (section === "team") redirect(`/t/${tenantId}/employees`);
   if (query.branch === undefined) {
     const selected = (await cookies()).get(`branch-${tenantId}`)?.value;
     if (selected)
@@ -292,117 +293,6 @@ export default async function Workspace({
               </Form>
             </Panel>
           )}
-        </>
-      )}
-      {section === "team" && (
-        <>
-          <Panel
-            title="Your team"
-            description="Changing a member’s access revokes their sessions. Owner changes require ownership transfer."
-          >
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Member</th>
-                    <th>Role</th>
-                    <th>Status</th>
-                    <th>Branch access</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.members.map((m) => (
-                    <tr key={m.id}>
-                      <td>
-                        <strong>{m.user.name}</strong>
-                        <small>{m.user.email}</small>
-                      </td>
-                      <td>{m.role.name}</td>
-                      <td>
-                        <Badge tone={m.active ? "green" : "neutral"}>
-                          {m.active ? "Active" : "Inactive"}
-                        </Badge>
-                      </td>
-                      <td>
-                        {m.role.owner
-                          ? "All branches"
-                          : data.branches
-                              .filter((b) => m.branchIds.includes(b.id))
-                              .map((b) => b.name)
-                              .join(", ")}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
-          <Panel
-            title="Invite a team member"
-            description="Invitations expire after 7 days. Resending replaces the previous invitation."
-          >
-            <Form
-              className="grid-form"
-              disabled={!editable}
-              label="Send invitation"
-            >
-              {op("member.invite")}
-              <Field label="Email address" name="email" type="email" />
-              {roleSelect()}
-              {branchChecks()}
-            </Form>
-            {data.invites.length > 0 && (
-              <div className="pending">
-                <h3>Pending invitations</h3>
-                {data.invites.map((i) => (
-                  <p key={i.id}>
-                    {i.email} · {i.role.name} · expires {dates(i.expiresAt)}
-                  </p>
-                ))}
-              </div>
-            )}
-          </Panel>
-          {data.members.map((m) => (
-            <details className="panel" key={m.id}>
-              <summary>
-                {m.user.name}
-                <span className="muted"> Manage access</span>
-              </summary>
-              {!m.role.owner && (
-                <Form disabled={!editable} className="grid-form">
-                  {op("member.save")}
-                  <Hidden name="id" value={m.id} />
-                  {roleSelect(m.roleId)}
-                  {branchChecks(m.branchIds)}
-                  <label className="check">
-                    <input
-                      name="active"
-                      type="checkbox"
-                      defaultChecked={m.active}
-                    />
-                    Active membership
-                  </label>
-                </Form>
-              )}
-              <Form disabled={!editable} label="Revoke all sessions">
-                {op("member.revoke")}
-                <Hidden name="id" value={m.id} />
-              </Form>
-              {data.role.owner && !m.role.owner && m.active && (
-                <details>
-                  <summary>Transfer ownership to this member</summary>
-                  <p>
-                    You will become a branch manager. This member will control
-                    all business settings.
-                  </p>
-                  <Form disabled={!editable} label="Transfer ownership">
-                    {op("owner.transfer")}
-                    <Hidden name="id" value={m.id} />
-                  </Form>
-                </details>
-              )}
-            </details>
-          ))}
         </>
       )}
       {section === "roles" && (

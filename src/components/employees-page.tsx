@@ -1,3 +1,4 @@
+import { EmployeeLoginPanel } from "./employee-login-panel";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { tenantAccess, requireUser } from "@/lib/auth";
@@ -78,7 +79,35 @@ export async function EmployeesPage({
             },
           })
         : [];
-      return { ctx, rows, selected, documents, branches, members };
+      const roles = can(ctx.role, "users.manage")
+        ? await tx.role.findMany({
+            where: { tenantId, owner: false },
+            orderBy: { name: "asc" },
+          })
+        : [];
+      const linkedEmployees = can(ctx.role, "users.manage")
+        ? await tx.employee.findMany({
+            where: { tenantId, userId: { not: null } },
+            select: { id: true, userId: true },
+          })
+        : [];
+      const availableMembers = members.filter(
+        (m) =>
+          (ctx.role.owner ||
+            m.branchIds.every((b) => ctx.member.branchIds.includes(b))) &&
+          !linkedEmployees.some(
+            (e) => e.userId === m.userId && e.id !== selected?.id,
+          ),
+      );
+      return {
+        ctx,
+        rows,
+        selected,
+        documents,
+        branches,
+        members: availableMembers,
+        roles,
+      };
     },
   );
   const e = d.selected,
@@ -121,6 +150,12 @@ export async function EmployeesPage({
           </Link>
         )}
       </Heading>
+      {!id && d.members.length > 0 && (
+        <p className="muted">
+          {d.members.length} existing staff login(s) can be linked from an
+          employee’s Login & permissions section.
+        </p>
+      )}
       {!id && (
         <Panel title="Employee directory" className="records-panel">
           <div className="table-wrap">
@@ -163,7 +198,7 @@ export async function EmployeesPage({
           title="Basic details"
           description={
             creating
-              ? "Start with basic details. Add identity documents, visa and insurance after saving."
+              ? "Start with basic details. Set up login access and add documents after saving."
               : undefined
           }
         >
@@ -245,21 +280,7 @@ export async function EmployeesPage({
                     <option value="false">Inactive</option>
                   </select>
                 </label>
-                {can(d.ctx.role, "users.manage") ? (
-                  <label className="field">
-                    Staff login (optional)
-                    <select name="userId" defaultValue={e.userId ?? ""}>
-                      <option value="">No linked login</option>
-                      {d.members.map((m) => (
-                        <option key={m.id} value={m.userId}>
-                          {m.user.name} · {m.role.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : (
-                  <Hidden name="userId" value={e.userId ?? ""} />
-                )}
+                <Hidden name="userId" value={e.userId ?? ""} />
               </>
             ) : (
               <>
@@ -302,12 +323,17 @@ export async function EmployeesPage({
               ))}
             </dl>
             {e.notes && <p>{e.notes}</p>}
-            {can(d.ctx.role, "users.manage") && (
-              <Link className="secondary" href={`/t/${tenantId}/team`}>
-                Manage staff login
-              </Link>
-            )}
           </Panel>
+          {can(d.ctx.role, "users.manage") && (
+            <EmployeeLoginPanel
+              tenantId={tenantId}
+              employee={e}
+              members={d.members}
+              roles={d.roles}
+              branches={d.branches}
+              editable={editable}
+            />
+          )}
           <Panel
             title="Documents & expiry dates"
             description="Keep passport, Emirates ID, visa, labour card and insurance details here. Add renewed documents as new entries to retain history."

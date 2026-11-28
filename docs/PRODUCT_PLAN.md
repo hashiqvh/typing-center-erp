@@ -86,3 +86,6 @@ Platform administrators can attach one verified custom domain per tenant. Slugs 
 
 ## Owner onboarding revision — 28 November 2026
 Tenant owners are provisioned directly with name, email and password by the platform owner. No email is sent for this flow. Platform controls support password replacement, owner-login disable/enable and tenant-wide disable/enable. Existing staff invitations remain supported. Saved password hashes are never displayed; Show/Hide applies only to entered passwords.
+
+## Employee login revision — 28 November 2026
+Staff access is managed in Employees instead of a separate Team members page. Collect basic employee details first; the employee profile then offers Login & permissions with direct email/password creation, a staff role, branch access and enable/disable. Existing tenant staff logins can be linked without changing their password. Account creation sends no invitation email. Both employees.manage and users.manage are required; owner/self access changes, cross-tenant records, unauthorized branches and user-limit overflow are rejected. Saving login access revokes existing sessions. Password changes remain available to staff in their own profile. Legacy Team members URLs redirect to Employees; outstanding invitation acceptance remains supported.

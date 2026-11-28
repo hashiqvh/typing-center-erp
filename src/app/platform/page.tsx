@@ -14,6 +14,7 @@ import {
   dateInput,
 } from "@/components/ui";
 import { Form } from "@/components/form";
+import { TenantNameFields } from "@/components/tenant-name-fields";
 export default async function Platform({
   searchParams,
 }: {
@@ -308,8 +309,7 @@ export default async function Platform({
         >
           <Form label="Create tenant & invite owner" className="grid-form">
             <Hidden name="op" value="platform.tenant" />
-            <Field label="Business name" name="name" />
-            <Field label="Workspace slug" name="slug" />
+            <TenantNameFields />
             <Field label="Owner email" name="email" type="email" />
             <label className="field">
               Plan

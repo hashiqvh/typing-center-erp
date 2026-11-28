@@ -287,6 +287,16 @@ test("platform MFA enrollment, tenant onboarding and single-use owner invitation
   await form
     .getByLabel("Business name", { exact: true })
     .fill(`Onboard ${suffix}`);
+  await expect(form.getByLabel("Workspace slug")).toHaveValue(
+    `onboard-${suffix}`,
+  );
+  await form.getByLabel("Workspace slug").fill(`custom-${suffix}`);
+  await form
+    .getByLabel("Business name", { exact: true })
+    .fill(`Onboard updated ${suffix}`);
+  await expect(form.getByLabel("Workspace slug")).toHaveValue(
+    `custom-${suffix}`,
+  );
   await form.getByLabel("Workspace slug").fill(`onboard-${suffix}`);
   await form.getByLabel("Owner email").fill(`invite-${suffix}@example.test`);
   await form.getByLabel("Plan", { exact: true }).selectOption(planId);

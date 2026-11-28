@@ -1,8 +1,11 @@
-FROM node:22-bookworm-slim AS build
+FROM node:22-bookworm-slim AS tools
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
+RUN DIRECT_DATABASE_URL=postgresql://unused:unused@localhost:5432/unused npx prisma generate
+
+FROM tools AS build
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN DIRECT_DATABASE_URL=postgresql://unused:unused@localhost:5432/unused npm run build
 

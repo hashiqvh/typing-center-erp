@@ -1,0 +1,80 @@
+name: typing-center-erp
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: typing_center_erp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/01-app-role.sh:ro
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d typing_center_erp"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logging
+  tools:
+    image: ghcr.io/hashiqvh/typing-center-erp-tools:${RELEASE_SHA:?required}
+    profiles: [maintenance]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://typing_erp_app:${APP_DB_PASSWORD}@db:5432/typing_center_erp
+      DIRECT_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/typing_center_erp
+      AUTH_SECRET: ${AUTH_SECRET:?required}
+      APP_URL: ${APP_URL:?required}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+    volumes:
+      - private_uploads:/app/.data/uploads
+    logging: *logging
+  app:
+    image: ghcr.io/hashiqvh/typing-center-erp:${RELEASE_SHA:?required}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://typing_erp_app:${APP_DB_PASSWORD}@db:5432/typing_center_erp
+      AUTH_SECRET: ${AUTH_SECRET:?required}
+      APP_URL: ${APP_URL:?required}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+    volumes:
+      - private_uploads:/app/.data/uploads
+    ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 12
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_HOST: ${SITE_HOST:?required}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logging
+volumes:
+  postgres_data:
+    name: typing_erp_postgres_data
+  private_uploads:
+    name: typing_erp_private_uploads
+  caddy_data:
+    name: typing_erp_caddy_data
+  caddy_config:
+    name: typing_erp_caddy_config

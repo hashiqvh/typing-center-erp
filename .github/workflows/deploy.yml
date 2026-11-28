@@ -1,0 +1,115 @@
+name: Test and deploy ERP
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: erp-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_DB: typing_center_erp
+          POSTGRES_PASSWORD: ci_migration_password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d typing_center_erp"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://typing_erp_app:ci_runtime_password@127.0.0.1:5432/typing_center_erp
+      DIRECT_DATABASE_URL: postgresql://postgres:ci_migration_password@127.0.0.1:5432/typing_center_erp
+      AUTH_SECRET: ci_only_test_secret_not_used_in_production_123456
+      APP_URL: http://127.0.0.1:3000
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Prepare isolated test database
+        run: |
+          psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE ROLE typing_erp_app LOGIN PASSWORD 'ci_runtime_password' NOSUPERUSER NOBYPASSRLS;"
+          npm run db:migrate
+          npx tsx scripts/apply-grants.ts
+      - run: npm run typecheck
+      - run: npm test
+      - name: Install test browser
+        run: |
+          npx playwright install --with-deps chromium
+          node -e 'console.log("CHROME_PATH=" + require("playwright-core").chromium.executablePath())' >> "$GITHUB_ENV"
+      - run: npm run test:e2e
+  build:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish application
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          target: runner
+          platforms: linux/arm64
+          push: true
+          tags: ghcr.io/hashiqvh/typing-center-erp:${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/hashiqvh/typing-center-erp
+          cache-from: type=gha,scope=erp-arm64
+          cache-to: type=gha,scope=erp-arm64,mode=max
+      - name: Publish migration and maintenance image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          target: tools
+          platforms: linux/arm64
+          push: true
+          tags: ghcr.io/hashiqvh/typing-center-erp-tools:${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/hashiqvh/typing-center-erp
+          cache-from: type=gha,scope=erp-arm64
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://erp.heyinler.com
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Deploy tested release through restricted SSH command
+        env:
+          DEPLOY_KEY: ${{ secrets.HETZNER_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.HETZNER_KNOWN_HOSTS }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_KEY" > "$HOME/.ssh/erp-deploy"
+          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          trap 'rm -f "$HOME/.ssh/erp-deploy"' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | ssh -i "$HOME/.ssh/erp-deploy" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes root@116.202.101.82 "$RELEASE_SHA"
+      - name: Verify public health
+        run: curl --fail --retry 8 --retry-all-errors --retry-delay 10 https://erp.heyinler.com/api/health

@@ -17,10 +17,19 @@ import { Form } from "@/components/form";
 export default async function Platform({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; q?: string }>;
+  searchParams: Promise<{
+    tab?: string;
+    q?: string;
+    id?: string;
+    action?: string;
+  }>;
 }) {
   const user = await requirePlatform();
-  const { tab = "overview", q = "" } = await searchParams;
+  const { tab = "overview", q = "", id, action } = await searchParams;
+  const creatingTenant = tab === "tenants" && id === "new";
+  const editingPlan = tab === "plans" && action === "plan";
+  const recordingPayment = tab === "payments" && action === "payment";
+  const showingForm = creatingTenant || editingPlan || recordingPayment;
   const data = await scoped(user.id, "", true, async (tx) => ({
     tenants: await tx.tenant.findMany({
       include: {
@@ -50,7 +59,8 @@ export default async function Platform({
   const links = [
     ["overview", "Overview"],
     ["tenants", "Tenants"],
-    ["plans", "Plans & billing"],
+    ["plans", "Plans"],
+    ["payments", "Payments"],
     ["audit", "Audit log"],
   ].map(([key, label]) => ({ key, label, href: `/platform?tab=${key}` }));
   return (
@@ -66,18 +76,55 @@ export default async function Platform({
       <Heading
         eyebrow="PLATFORM MANAGEMENT"
         title={
-          tab === "overview"
-            ? "A home for every business."
-            : tab === "tenants"
-              ? "Your tenant directory"
-              : tab === "plans"
-                ? "Plans & subscriptions"
-                : "Platform activity"
+          creatingTenant
+            ? "Create tenant"
+            : editingPlan
+              ? "Create or update plan"
+              : recordingPayment
+                ? "Record subscription payment"
+                : tab === "overview"
+                  ? "A home for every business."
+                  : tab === "tenants"
+                    ? "Your tenant directory"
+                    : tab === "plans"
+                      ? "Plans"
+                      : tab === "payments"
+                        ? "Subscription payments"
+                        : "Platform activity"
         }
       >
-        <Badge>Owner console</Badge>
+        {creatingTenant ? (
+          <Link className="secondary" href="/platform?tab=tenants">
+            ← Back to tenants
+          </Link>
+        ) : editingPlan ? (
+          <Link className="secondary" href="/platform?tab=plans">
+            ← Back to plans
+          </Link>
+        ) : recordingPayment ? (
+          <Link className="secondary" href="/platform?tab=payments">
+            ← Back to payments
+          </Link>
+        ) : tab === "plans" ? (
+          <Link className="primary" href="/platform?tab=plans&action=plan">
+            Create or update plan
+          </Link>
+        ) : tab === "payments" ? (
+          <Link
+            className="primary"
+            href="/platform?tab=payments&action=payment"
+          >
+            Record payment
+          </Link>
+        ) : tab === "overview" || tab === "tenants" ? (
+          <Link className="primary" href="/platform?tab=tenants&id=new">
+            Create tenant
+          </Link>
+        ) : (
+          <Badge>Owner console</Badge>
+        )}
       </Heading>
-      {!user.totpEnabled && (
+      {!showingForm && !user.totpEnabled && (
         <div className="notice">
           Two-step verification is not enabled.{" "}
           <Link href="/mfa?enroll=1">
@@ -85,33 +132,35 @@ export default async function Platform({
           </Link>
         </div>
       )}
-      <Stats
-        items={[
-          {
-            label: "Total tenants",
-            value: data.tenants.length,
-            note: "Businesses on your platform",
-          },
-          {
-            label: "Active workspaces",
-            value: data.tenants.filter(
-              (t) => t.status === "active" && t.renewsAt > new Date(),
-            ).length,
-            note: "Current trials and subscriptions",
-          },
-          {
-            label: "Active team members",
-            value: data.tenants.reduce((a, t) => a + t._count.memberships, 0),
-            note: "Across all businesses",
-          },
-          {
-            label: "Recorded collections",
-            value: money(Number(data.revenue._sum.amount ?? 0)),
-            note: "All-time manual payments",
-          },
-        ]}
-      />
-      {(tab === "overview" || tab === "tenants") && (
+      {!showingForm && (
+        <Stats
+          items={[
+            {
+              label: "Total tenants",
+              value: data.tenants.length,
+              note: "Businesses on your platform",
+            },
+            {
+              label: "Active workspaces",
+              value: data.tenants.filter(
+                (t) => t.status === "active" && t.renewsAt > new Date(),
+              ).length,
+              note: "Current trials and subscriptions",
+            },
+            {
+              label: "Active team members",
+              value: data.tenants.reduce((a, t) => a + t._count.memberships, 0),
+              note: "Across all businesses",
+            },
+            {
+              label: "Recorded collections",
+              value: money(Number(data.revenue._sum.amount ?? 0)),
+              note: "All-time manual payments",
+            },
+          ]}
+        />
+      )}
+      {!creatingTenant && (tab === "overview" || tab === "tenants") && (
         <>
           <Panel
             title="Typing centers"
@@ -183,37 +232,11 @@ export default async function Platform({
               </table>
               {!data.tenants.length && (
                 <div className="empty">
-                  Your first typing center starts here. Create a tenant below.
+                  Your first typing center starts here. Select Create tenant to
+                  get started.
                 </div>
               )}
             </div>
-          </Panel>
-          <Panel
-            title="Create a tenant"
-            description="We’ll create its main branch, preset roles, and owner invitation."
-          >
-            <Form label="Create tenant & invite owner" className="grid-form">
-              <Hidden name="op" value="platform.tenant" />
-              <Field label="Business name" name="name" />
-              <Field label="Workspace slug" name="slug" />
-              <Field label="Owner email" name="email" type="email" />
-              <label className="field">
-                Plan
-                <select aria-label="Plan" name="planId" required>
-                  {data.plans.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Field
-                label="Trial ends"
-                name="renewsAt"
-                type="date"
-                value={dateInput(new Date(Date.now() + 14 * 86400000))}
-              />
-            </Form>
           </Panel>
           {data.tenants.map((t) => (
             <details className="panel" id={`tenant-${t.id}`} key={t.id}>
@@ -278,7 +301,89 @@ export default async function Platform({
           ))}
         </>
       )}
-      {tab === "plans" && (
+      {creatingTenant && (
+        <Panel
+          title="Create a tenant"
+          description="We’ll create its main branch, preset roles, and owner invitation."
+        >
+          <Form label="Create tenant & invite owner" className="grid-form">
+            <Hidden name="op" value="platform.tenant" />
+            <Field label="Business name" name="name" />
+            <Field label="Workspace slug" name="slug" />
+            <Field label="Owner email" name="email" type="email" />
+            <label className="field">
+              Plan
+              <select aria-label="Plan" name="planId" required>
+                {data.plans.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Field
+              label="Trial ends"
+              name="renewsAt"
+              type="date"
+              value={dateInput(new Date(Date.now() + 14 * 86400000))}
+            />
+          </Form>
+        </Panel>
+      )}
+      {editingPlan && (
+        <Panel
+          title="Create or update a plan"
+          description="Using an existing plan name updates its limits and price. Review usage before reducing limits."
+        >
+          <Form className="grid-form">
+            <Hidden name="op" value="platform.plan" />
+            <Field label="Plan name" name="name" />
+            <Field
+              label="Monthly price (AED)"
+              name="price"
+              type="number"
+              min={0}
+            />
+            <Field label="Branches" name="maxBranches" type="number" min={1} />
+            <Field label="Active users" name="maxUsers" type="number" min={1} />
+            <Field
+              label="Storage (MB)"
+              name="storageMb"
+              type="number"
+              min={1}
+            />
+          </Form>
+        </Panel>
+      )}
+      {recordingPayment && (
+        <Panel
+          title="Record subscription payment"
+          description="Recording a payment does not automatically change the renewal date. Update it in Tenants."
+        >
+          <Form className="grid-form" label="Record payment">
+            <Hidden name="op" value="platform.payment" />
+            <label className="field">
+              Tenant
+              <select aria-label="Tenant" name="tenantId" required>
+                {data.tenants.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Field label="Amount (AED)" name="amount" type="number" min={1} />
+            <Field label="Unique payment reference" name="reference" />
+            <Field
+              label="Payment date"
+              name="paidAt"
+              type="date"
+              value={dateInput(new Date())}
+            />
+          </Form>
+        </Panel>
+      )}
+      {tab === "plans" && !showingForm && (
         <>
           <div className="plan-grid">
             {data.plans.map((p) => (
@@ -294,90 +399,33 @@ export default async function Platform({
               </Panel>
             ))}
           </div>
-          <Panel
-            title="Create or update a plan"
-            description="Using an existing plan name updates its limits and price. Review usage before reducing limits."
-          >
-            <Form className="grid-form">
-              <Hidden name="op" value="platform.plan" />
-              <Field label="Plan name" name="name" />
-              <Field
-                label="Monthly price (AED)"
-                name="price"
-                type="number"
-                min={0}
-              />
-              <Field
-                label="Branches"
-                name="maxBranches"
-                type="number"
-                min={1}
-              />
-              <Field
-                label="Active users"
-                name="maxUsers"
-                type="number"
-                min={1}
-              />
-              <Field
-                label="Storage (MB)"
-                name="storageMb"
-                type="number"
-                min={1}
-              />
-            </Form>
-          </Panel>
-          <Panel
-            title="Record subscription payment"
-            description="Recording a payment does not automatically change the renewal date. Update it in Tenants."
-          >
-            <Form className="grid-form" label="Record payment">
-              <Hidden name="op" value="platform.payment" />
-              <label className="field">
-                Tenant
-                <select aria-label="Tenant" name="tenantId" required>
-                  {data.tenants.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Field label="Amount (AED)" name="amount" type="number" min={1} />
-              <Field label="Unique payment reference" name="reference" />
-              <Field
-                label="Payment date"
-                name="paidAt"
-                type="date"
-                value={dateInput(new Date())}
-              />
-            </Form>
-          </Panel>
-          <Panel title="Recent subscription payments">
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Business</th>
-                    <th>Reference</th>
-                    <th>Amount</th>
-                    <th>Date</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.payments.map((p) => (
-                    <tr key={p.id}>
-                      <td>{p.tenant.name}</td>
-                      <td>{p.reference}</td>
-                      <td>{money(Number(p.amount))}</td>
-                      <td>{dates(p.paidAt)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
         </>
+      )}
+      {tab === "payments" && !showingForm && (
+        <Panel title="Recent subscription payments">
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Business</th>
+                  <th>Reference</th>
+                  <th>Amount</th>
+                  <th>Date</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.payments.map((p) => (
+                  <tr key={p.id}>
+                    <td>{p.tenant.name}</td>
+                    <td>{p.reference}</td>
+                    <td>{money(Number(p.amount))}</td>
+                    <td>{dates(p.paidAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
       )}
       {tab === "audit" && (
         <Panel

@@ -264,7 +264,7 @@ test("platform MFA enrollment, tenant onboarding and single-use owner invitation
     .getByRole("button", { name: "Toggle light and dark mode" })
     .click();
   await expect(page.locator(".shell")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("link", { name: "Plans & billing" }).click();
+  await page.getByRole("link", { name: "Plans", exact: true }).click();
   await expect(page.locator(".shell")).toHaveAttribute("data-theme", "dark");
   await page.reload();
   await expect(page.locator(".shell")).toHaveAttribute("data-theme", "dark");
@@ -273,6 +273,14 @@ test("platform MFA enrollment, tenant onboarding and single-use owner invitation
     .click();
   await page.reload();
   await expect(page.locator(".shell")).toHaveAttribute("data-theme", "light");
+  await page.getByRole("link", { name: "Tenants", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Create a tenant", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("link", { name: "Create tenant", exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: "Back to tenants" }),
+  ).toBeVisible();
   const form = page
     .locator("section")
     .filter({ has: page.getByRole("heading", { name: "Create a tenant" }) });

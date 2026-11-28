@@ -267,7 +267,8 @@ export async function Shell({
             return (
               <Fragment key={l.key}>
                 {(index === 0 ||
-                  group(links[index - 1].key) !== group(l.key)) && (
+                  (!platform &&
+                    group(links[index - 1].key) !== group(l.key))) && (
                   <div className="nav-group-label">
                     {platform ? "PLATFORM" : group(l.key)}
                   </div>

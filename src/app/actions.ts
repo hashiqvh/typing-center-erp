@@ -505,16 +505,31 @@ export async function mutate(_: Result, f: FormData): Promise<Result> {
               data.logo = null;
               data.logoType = null;
             }
+            const vatEnabled = f.get("vatEnabled") === "on";
+            const taxNumber = vatEnabled
+              ? z
+                  .string()
+                  .regex(/^\d{15}$/, "Enter a 15-digit UAE TRN")
+                  .parse(f.get("taxNumber"))
+              : ctx.tenant.taxNumber;
             await tx.tenant.update({
               where: { id: tenantId },
               data: {
                 ...data,
+                vatEnabled,
+                vatRevision: {
+                  increment:
+                    vatEnabled !== ctx.tenant.vatEnabled ||
+                    taxNumber !== ctx.tenant.taxNumber
+                      ? 1
+                      : 0,
+                },
                 name: text(f, "name"),
                 arabicName: text(f, "arabicName", 0),
                 email: text(f, "email", 0),
                 phone: text(f, "phone", 0),
                 address: text(f, "address", 0, 500),
-                taxNumber: text(f, "taxNumber", 0),
+                taxNumber,
                 footer: text(f, "footer", 0, 1000),
                 color,
               },

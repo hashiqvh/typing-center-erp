@@ -54,7 +54,7 @@ export async function snapshot(
       address: ctx.tenant.address,
       email: ctx.tenant.email,
       phone: ctx.tenant.phone,
-      taxNumber: ctx.tenant.taxNumber,
+      taxNumber: ctx.tenant.vatEnabled ? ctx.tenant.taxNumber : "",
       footer: ctx.tenant.footer,
       color: ctx.tenant.color,
       logo: ctx.tenant.logo

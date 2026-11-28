@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+import { can } from "@/lib/permissions";
 import { tenantAccess } from "@/lib/auth";
 import { checkBranch, checkCustomer } from "@/lib/operation-access";
 import { decimal } from "@/lib/billing";
@@ -10,6 +12,17 @@ export async function GET(
     const p = new URL(req.url).searchParams;
     const type = p.get("type");
     const q = (p.get("q") ?? "").slice(0, 150);
+    const page = Math.max(
+      0,
+      Math.min(100000, Math.floor(Number(p.get("page"))) || 0),
+    );
+    const response = (rows: unknown[]) =>
+      Response.json(
+        p.get("paginated") === "1"
+          ? { items: rows.slice(0, 50), hasMore: rows.length > 50 }
+          : rows.slice(0, 50),
+        { headers: { "Cache-Control": "no-store" } },
+      );
     if (type === "applicants") {
       const rows = await tenantAccess(
         tenantId,
@@ -20,7 +33,7 @@ export async function GET(
           await checkCustomer(tx, ctx, customerId);
           return tx.applicant.findMany({
             where: { tenantId, customerId, active: true },
-            select: { id: true, name: true },
+            select: { id: true, name: true, relationship: true },
             orderBy: { name: "asc" },
           });
         },
@@ -28,20 +41,29 @@ export async function GET(
       return Response.json(rows, { headers: { "Cache-Control": "no-store" } });
     }
     if (type === "customers") {
-      const rows = await tenantAccess(tenantId, "customers.view", false, (tx) =>
-        tx.customer.findMany({
-          where: {
-            tenantId,
-            active: true,
-            name: { contains: q, mode: "insensitive" },
-          },
-          select: { id: true, name: true },
-          orderBy: { name: "asc" },
-          take: 50,
-        }),
+      const rows = await tenantAccess(
+        tenantId,
+        "customers.view",
+        false,
+        async (tx, ctx) => {
+          const pattern = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+          const digits = q.replace(/\D/g, "");
+          const identity = q.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+          const sensitive =
+            can(ctx.role, "documents.view") && identity.length > 0;
+          return tx.$queryRaw<
+            { id: string; name: string; kind: string }[]
+          >(Prisma.sql`
+          SELECT c.id,c.name,c.kind FROM "Customer" c WHERE c."tenantId"=${tenantId} AND c.active AND (
+            c.name ILIKE ${pattern}
+            OR (${digits.length > 0} AND regexp_replace(c.phone,'[^0-9]','','g') LIKE ${"%" + digits + "%"})
+            OR (${sensitive} AND EXISTS (SELECT 1 FROM "CustomerDocument" d WHERE d."tenantId"=${tenantId} AND d."customerId"=c.id AND d.kind IN ('passport','emirates_id') AND upper(regexp_replace(d.number,'[^a-zA-Z0-9]','','g')) LIKE ${"%" + identity + "%"}))
+          ) ORDER BY c.name,c.id LIMIT 51 OFFSET ${page * 50}`);
+        },
       );
-      return Response.json(rows, { headers: { "Cache-Control": "no-store" } });
+      return response(rows);
     }
+
     if (type === "services") {
       const rows = await tenantAccess(tenantId, "services.view", false, (tx) =>
         tx.service.findMany({
@@ -67,18 +89,19 @@ export async function GET(
             serviceTax: true,
             otherTax: true,
           },
-          orderBy: { name: "asc" },
-          take: 50,
+          orderBy: [{ name: "asc" }, { id: "asc" }],
+          skip: page * 50,
+          take: 51,
         }),
       );
-      return Response.json(
+      return response(
         rows.map((s) => ({
+          label: s.location ? `${s.name} (${s.location})` : s.name,
           ...s,
           governmentFee: s.governmentFee.toFixed(2),
           serviceFee: s.serviceFee.toFixed(2),
           otherFee: s.otherFee.toFixed(2),
         })),
-        { headers: { "Cache-Control": "no-store" } },
       );
     }
     if (type === "invoices") {

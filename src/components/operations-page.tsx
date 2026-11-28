@@ -1,3 +1,4 @@
+import { ApplicantFields } from "./applicant-fields";
 import { CustomerHistory } from "./customer-history";
 import { workflowSettings } from "@/lib/workflow-settings";
 import { WorkingDate } from "./working-date";
@@ -73,6 +74,15 @@ export async function OperationsPage({
     editable = writable(t);
   const base = `/t/${tenantId}/${section}`;
   const creating = query.id === "new";
+  const entryBranch =
+    bill?.branchId ??
+    query.branch ??
+    (data.branches.length === 1
+      ? data.branches[0].id
+      : ctx.role.owner
+        ? data.branches[0]?.id
+        : "");
+  const needsEntryBranch = !ctx.role.owner && !entryBranch;
   const selected = customer || service || job || bill || receipt;
   const fields = (op: string, recordId?: string) => (
     <>
@@ -741,32 +751,19 @@ export async function OperationsPage({
                     <Form action={operate} label="Save applicant">
                       {fields("applicant.save", a.id)}
                       <Hidden name="customerId" value={customer.id} />
-                      <Field
-                        label="Applicant name"
-                        name="name"
-                        value={a.name}
+                      <ApplicantFields
+                        value={{
+                          name: a.name,
+                          relationship: a.relationship,
+                          phone: a.phone,
+                          details: a.details,
+                          ...(can(ctx.role, "documents.view")
+                            ? { passport: a.passport, emiratesId: a.emiratesId }
+                            : {}),
+                        }}
+                        identity={can(ctx.role, "documents.view")}
+                        company={customer.kind === "company"}
                       />
-                      <Field
-                        label="Relationship"
-                        name="relationship"
-                        value={a.relationship}
-                      />
-                      {can(ctx.role, "documents.view") && (
-                        <>
-                          <Field
-                            label="Passport number"
-                            name="passport"
-                            required={false}
-                            value={a.passport}
-                          />
-                          <Field
-                            label="Emirates ID"
-                            name="emiratesId"
-                            required={false}
-                            value={a.emiratesId}
-                          />
-                        </>
-                      )}
                     </Form>
                   )}
                 </details>
@@ -781,11 +778,9 @@ export async function OperationsPage({
                   >
                     {fields("applicant.save")}
                     <Hidden name="customerId" value={customer.id} />
-                    <Field label="Applicant name" name="name" />
-                    <Field
-                      label="Relationship"
-                      name="relationship"
-                      value="self"
+                    <ApplicantFields
+                      identity={can(ctx.role, "documents.view")}
+                      company={customer.kind === "company"}
                     />
                   </Form>
                 </details>
@@ -1259,6 +1254,16 @@ export async function OperationsPage({
         </>
       )}
       {["quotations", "invoices"].includes(section) &&
+        creating &&
+        needsEntryBranch && (
+          <Panel title="Choose a branch">
+            <p>
+              Select a specific branch in the header to create this document.
+            </p>
+          </Panel>
+        )}
+      {["quotations", "invoices"].includes(section) &&
+        !needsEntryBranch &&
         (creating || (bill?.status === "draft" && query.edit === "1")) && (
           <Panel
             title={bill ? "Edit draft" : "Document details"}
@@ -1285,11 +1290,24 @@ export async function OperationsPage({
                 customers={data.customers.map((c) => ({
                   id: c.id,
                   name: c.name,
+                  kind: c.kind,
                 }))}
+                canManage={can(ctx.role, "customers.edit")}
+                canViewIdentity={can(ctx.role, "documents.view")}
                 customerId={bill?.customerId}
                 applicantId={bill?.applicantRecordId}
               />
-              {branchSelect(bill?.branchId)}
+              {ctx.role.owner ? (
+                branchSelect(bill?.branchId)
+              ) : (
+                <div className="field">
+                  <span>Branch</span>
+                  <strong>
+                    {data.branches.find((b) => b.id === entryBranch)?.name}
+                  </strong>
+                  <Hidden name="branchId" value={entryBranch} />
+                </div>
+              )}
               <WorkingDate
                 tenantId={tenantId}
                 sessionKey={currentSession!.createdAt.toISOString()}
@@ -1310,35 +1328,16 @@ export async function OperationsPage({
                     ),
                 )}
               />
-              <label className="field full">
-                Bank details on PDF
-                <select
-                  name="bankId"
-                  defaultValue={
-                    bill
-                      ? (bill.bankId ?? "")
-                      : (data.banks.find((b) => b.isDefault)?.id ?? "")
-                  }
-                >
-                  <option value="">No bank details</option>
-                  {data.banks.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.bankName} · {b.accountHolder} ·{" "}
-                      {b.iban || b.accountNumber}
-                    </option>
-                  ))}
-                </select>
-              </label>
               <LineEditor
                 tenantId={tenantId}
-                branchId={
-                  bill?.branchId ?? query.branch ?? data.branches[0]?.id
-                }
+                branchId={entryBranch}
+                vatEnabled={t.vatEnabled}
+                canManageVat={can(ctx.role, "settings.manage")}
                 branchPrices={data.branchPrices.map((p) => ({
                   ...p,
                   amount: p.amount.toFixed(2),
                 }))}
-                key={bill?.id ?? "new"}
+                key={`${bill?.id ?? "new"}:${t.vatRevision}:${entryBranch}`}
                 services={services}
                 initial={
                   bill
@@ -1412,6 +1411,14 @@ export async function OperationsPage({
                 </Form>
               )}
           </Panel>
+        )}
+      {bill?.status === "draft" &&
+        (bill.vatEnabled !== t.vatEnabled ||
+          bill.vatRevision !== t.vatRevision) && (
+          <p className="notice">
+            Company VAT settings have changed. Review and save this draft before
+            issuing it.
+          </p>
         )}
       {bill && !(bill.status === "draft" && query.edit === "1") && (
         <>

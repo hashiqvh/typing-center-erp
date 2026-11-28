@@ -40,7 +40,7 @@ export async function loadPrintDocument(
       ? {
           ...(await snapshot(tx, ctx, b.branchId, b.customerId)),
           ...(applicant ? { applicant } : {}),
-          ...(b.bankDetails ? { bank: b.bankDetails } : {}),
+          vatEnabled: b.vatEnabled ?? true,
         }
       : b.snapshot;
     const original = b.parentId

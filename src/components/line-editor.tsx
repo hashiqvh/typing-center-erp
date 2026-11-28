@@ -1,4 +1,5 @@
 "use client";
+import { SearchableSelect } from "./searchable-select";
 import { Fragment, useState, useEffect, useRef } from "react";
 import { Trash2 } from "lucide-react";
 import { serviceLabel } from "@/lib/service-locations";
@@ -30,7 +31,11 @@ export function LineEditor({
   branchPrices = [],
   branchId = "",
   serviceDiscountOnly = true,
+  vatEnabled = true,
+  canManageVat = false,
 }: {
+  vatEnabled?: boolean;
+  canManageVat?: boolean;
   serviceDiscountOnly?: boolean;
   branchPrices?: {
     branchId: string;
@@ -52,20 +57,36 @@ export function LineEditor({
   const [discount, setDiscount] = useState(overallDiscount);
   const [selected, setSelected] = useState(""),
     [catalog, setCatalog] = useState(services),
-    [query, setQuery] = useState(""),
     [message, setMessage] = useState("");
   function update(index: number, key: string, value: string | boolean) {
     setLines((old) =>
       old.map((l, i) => (i === index ? { ...l, [key]: value } : l)),
     );
   }
+  const visibleLines = lines.map((line) => {
+    if (!vatEnabled)
+      return { ...line, taxTreatment: "outside" as const, taxInclusive: true };
+    const service = catalog.find((s) => s.id === line.serviceId);
+    const expected = service
+      ? catalogLines(service).find((l) => l.component === line.component)
+      : null;
+    return {
+      ...line,
+      taxTreatment:
+        expected?.taxTreatment ??
+        (!line.serviceId && !canManageVat
+          ? ("standard" as const)
+          : line.taxTreatment),
+      taxInclusive: line.taxInclusive,
+    };
+  });
   let itemTotals: ReturnType<typeof calculateLines> | undefined;
   let totals: ReturnType<typeof calculateLines> | undefined,
     error = "";
   try {
     if (lines.length) {
-      itemTotals = calculateLines(lines);
-      totals = calculateLines(lines, discount, serviceDiscountOnly);
+      itemTotals = calculateLines(visibleLines);
+      totals = calculateLines(visibleLines, discount, serviceDiscountOnly);
     }
   } catch (e) {
     error = e instanceof Error ? e.message : "Check the entered amounts";
@@ -107,61 +128,28 @@ export function LineEditor({
     form?.addEventListener("change", listener);
     return () => form?.removeEventListener("change", listener);
   }, [catalog, branchPrices]);
-  const [location, setLocation] = useState("");
   const selectedService = catalog.find((s) => s.id === selected);
   const selectedLines = selectedService ? catalogLines(selectedService) : [];
   return (
     <div className="full line-editor" ref={root}>
-      <input type="hidden" name="lines" value={JSON.stringify(lines)} />
+      <input type="hidden" name="lines" value={JSON.stringify(visibleLines)} />
       <input type="hidden" name="overallDiscount" value={discount} />
-      <label className="field">
-        Service location
-        <select
-          aria-label="Service location filter"
-          value={location}
-          onChange={(e) => {
-            setLocation(e.target.value);
-            setSelected("");
-            setComponents([]);
-          }}
-        >
-          <option value="">All service locations</option>
-          {[...new Set(catalog.map((s) => s.location).filter(Boolean))].map(
-            (l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ),
-          )}
-        </select>
-      </label>
       <div className="line-toolbar">
-        <label className="field">
-          Service or package
-          <select
-            aria-label="Catalog service"
-            value={selected}
-            onChange={(e) => {
-              setSelected(e.target.value);
-              setComponents(
-                e.target.value
-                  ? catalogLines(
-                      catalog.find((s) => s.id === e.target.value)!,
-                    ).map((l) => l.component!)
-                  : [],
-              );
-            }}
-          >
-            <option value="">Choose a service or package</option>
-            {catalog
-              .filter((s) => !location || s.location === location)
-              .map((s) => (
-                <option value={s.id} key={s.id}>
-                  {serviceLabel(s)}
-                </option>
-              ))}
-          </select>
-        </label>
+        <SearchableSelect
+          label="Service or package"
+          value={selected}
+          selectedLabel={selectedService ? serviceLabel(selectedService) : ""}
+          endpoint={`/t/${tenantId}/lookups?type=services`}
+          onSelect={(row) => {
+            const service = row as unknown as ServiceOption;
+            setCatalog((old) => [
+              ...old.filter((s) => s.id !== service.id),
+              service,
+            ]);
+            setSelected(service.id);
+            setComponents(catalogLines(service).map((l) => l.component!));
+          }}
+        />
         <button
           className="secondary"
           type="button"
@@ -222,43 +210,10 @@ export function LineEditor({
           ))}
         </fieldset>
       )}
-      <div className="lookup-search">
-        <input
-          aria-label="Find service by name"
-          type="search"
-          placeholder="Search services or location…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <button
-          type="button"
-          className="secondary"
-          onClick={async () => {
-            try {
-              const response = await fetch(
-                `/t/${tenantId}/lookups?type=services&q=${encodeURIComponent(query)}`,
-              );
-              if (!response.ok) throw Error();
-              const results = await response.json();
-              setCatalog(results);
-              setSelected("");
-              setMessage(
-                results.length
-                  ? "Choose a matching service above."
-                  : "No matching services.",
-              );
-            } catch {
-              setMessage("Could not load services.");
-            }
-          }}
-        >
-          Find service
-        </button>
-      </div>
       {message && <p role="status">{message}</p>}
       <p className="muted">
-        Prices include VAT. Overall discount is applied once to the subtotal
-        below.
+        {vatEnabled && "Prices include VAT. "}Overall discount is applied once
+        to the subtotal below.
       </p>
       {!lines.length ? (
         <p className="empty">Add a service or package to begin.</p>
@@ -271,7 +226,7 @@ export function LineEditor({
                 <th>Qty</th>
                 <th>Price (AED)</th>
                 <th>Item discount (AED)</th>
-                <th>VAT</th>
+                {vatEnabled && <th>VAT</th>}
                 <th>Total (AED)</th>
                 <th>
                   <span className="sr-only">Actions</span>
@@ -279,12 +234,12 @@ export function LineEditor({
               </tr>
             </thead>
             <tbody>
-              {lines.map((line, i) => (
+              {visibleLines.map((line, i) => (
                 <Fragment key={line.id}>
                   {line.group &&
                     (i === 0 || lines[i - 1].group !== line.group) && (
                       <tr className="package-group">
-                        <th colSpan={7}>{line.group}</th>
+                        <th colSpan={vatEnabled ? 7 : 6}>{line.group}</th>
                       </tr>
                     )}
                   <tr>
@@ -326,28 +281,6 @@ export function LineEditor({
                             <option value="other">Other</option>
                           </select>
                         </label>
-                        <label className="field">
-                          Price basis
-                          <select
-                            aria-label={`Line ${i + 1} price basis`}
-                            disabled={!canOverride || Boolean(line.serviceId)}
-                            value={
-                              line.taxInclusive ? "inclusive" : "exclusive"
-                            }
-                            onChange={(e) =>
-                              update(
-                                i,
-                                "taxInclusive",
-                                e.target.value === "inclusive",
-                              )
-                            }
-                          >
-                            <option value="inclusive">VAT included</option>
-                            <option value="exclusive">
-                              VAT excluded (legacy)
-                            </option>
-                          </select>
-                        </label>
                       </details>
                     </td>
                     <td>
@@ -372,7 +305,9 @@ export function LineEditor({
                         value={line.unitPrice}
                         onChange={(e) => update(i, "unitPrice", e.target.value)}
                       />
-                      {!line.taxInclusive && <small>Excludes VAT</small>}
+                      {vatEnabled && !line.taxInclusive && (
+                        <small>Excludes VAT</small>
+                      )}
                     </td>
                     <td>
                       <input
@@ -386,25 +321,29 @@ export function LineEditor({
                         onChange={(e) => update(i, "discount", e.target.value)}
                       />
                     </td>
-                    <td>
-                      <select
-                        aria-label={`Line ${i + 1} tax`}
-                        disabled={!canOverride || Boolean(line.serviceId)}
-                        value={line.taxTreatment}
-                        onChange={(e) =>
-                          update(i, "taxTreatment", e.target.value)
-                        }
-                      >
-                        <option value="standard">5%</option>
-                        <option value="zero">Zero-rated</option>
-                        <option value="exempt">Exempt</option>
-                        <option value="outside">Outside scope</option>
-                      </select>
-                      <small>
-                        {line.taxInclusive ? "Included" : "Added"}:{" "}
-                        {itemTotals?.lines[i].tax ?? "—"}
-                      </small>
-                    </td>
+                    {vatEnabled && (
+                      <>
+                        <td>
+                          <select
+                            aria-label={`Line ${i + 1} tax`}
+                            disabled={!canManageVat || Boolean(line.serviceId)}
+                            value={line.taxTreatment}
+                            onChange={(e) =>
+                              update(i, "taxTreatment", e.target.value)
+                            }
+                          >
+                            <option value="standard">5%</option>
+                            <option value="zero">Zero-rated</option>
+                            <option value="exempt">Exempt</option>
+                            <option value="outside">Outside scope</option>
+                          </select>
+                          <small>
+                            {line.taxInclusive ? "Included" : "Added"}:{" "}
+                            {itemTotals?.lines[i].tax ?? "—"}
+                          </small>
+                        </td>
+                      </>
+                    )}
                     <td>{itemTotals?.lines[i].total ?? "—"}</td>
                     <td>
                       <button
@@ -456,16 +395,20 @@ export function LineEditor({
             <dt>Overall discount</dt>
             <dd>− AED {Number(discount || 0).toFixed(2)}</dd>
           </div>
-          <div>
-            <dt>Net excluding VAT</dt>
-            <dd>
-              AED {totals ? totals.total.minus(totals.tax).toFixed(2) : "—"}
-            </dd>
-          </div>
-          <div>
-            <dt>VAT after discount</dt>
-            <dd>AED {totals?.tax.toFixed(2) ?? "—"}</dd>
-          </div>
+          {vatEnabled && (
+            <>
+              <div>
+                <dt>Net excluding VAT</dt>
+                <dd>
+                  AED {totals ? totals.total.minus(totals.tax).toFixed(2) : "—"}
+                </dd>
+              </div>
+              <div>
+                <dt>VAT after discount</dt>
+                <dd>AED {totals?.tax.toFixed(2) ?? "—"}</dd>
+              </div>
+            </>
+          )}
           <div className="grand-total">
             <dt>Amount payable</dt>
             <dd>AED {totals?.total.toFixed(2) ?? "—"}</dd>

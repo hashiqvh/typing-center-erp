@@ -1,4 +1,5 @@
 "use server";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -16,8 +17,31 @@ export async function operate(_: Result, f: FormData): Promise<Result> {
       input instanceof File
         ? { bytes: Buffer.from(await input.arrayBuffer()), name: input.name }
         : undefined;
-    const result = await tenantAccess(tenantId, permission, true, (tx, ctx) =>
-      runOperation(tx, ctx, op, f, file),
+    const selectedBranch = (await cookies()).get(`branch-${tenantId}`)?.value;
+    const result = await tenantAccess(
+      tenantId,
+      permission,
+      true,
+      async (tx, ctx) => {
+        if (["quote.save", "invoice.save"].includes(op) && !ctx.role.owner) {
+          const recordId = String(f.get("id") || "");
+          const branchId = recordId
+            ? (
+                await tx.bill.findUniqueOrThrow({
+                  where: { tenantId_id: { tenantId, id: recordId } },
+                })
+              ).branchId
+            : ctx.member.branchIds.length === 1
+              ? ctx.member.branchIds[0]
+              : selectedBranch;
+          if (!branchId)
+            throw new Error(
+              "Select a specific branch in the header before creating a document.",
+            );
+          f.set("branchId", branchId);
+        }
+        return runOperation(tx, ctx, op, f, file);
+      },
     );
     revalidatePath(`/t/${tenantId}`, "layout");
     return result;

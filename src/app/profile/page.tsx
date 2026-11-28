@@ -1,3 +1,6 @@
+import { SignOutButton } from "@/components/sign-out-button";
+import { workspaceLinks, platformLinks } from "@/lib/navigation";
+import { scoped } from "@/lib/db";
 import Link from "next/link";
 import { requireUser, tenantAccess } from "@/lib/auth";
 import { Shell, Heading, Panel, Field } from "@/components/ui";
@@ -9,9 +12,30 @@ export default async function Profile({
   searchParams: Promise<{ tenantId?: string }>;
 }) {
   const u = await requireUser();
-  const tenantId = (await searchParams).tenantId;
-  if (tenantId && !u.platform)
-    await tenantAccess(tenantId, "dashboard.view", false, async () => null);
+  let tenantId = (await searchParams).tenantId;
+  if (!tenantId && !u.platform) {
+    const memberships = await scoped(u.id, "", false, (tx) =>
+      tx.membership.findMany({
+        where: { userId: u.id, active: true },
+        select: { tenantId: true },
+        take: 2,
+      }),
+    );
+    if (memberships.length === 1) tenantId = memberships[0].tenantId;
+  }
+  const context =
+    tenantId && !u.platform
+      ? await tenantAccess(
+          tenantId,
+          "dashboard.view",
+          false,
+          async (_tx, ctx) => ({
+            name: ctx.tenant.name,
+            color: ctx.tenant.color,
+            links: workspaceLinks(tenantId!, ctx.role),
+          }),
+        )
+      : null;
   const back = u.platform
     ? "/platform"
     : tenantId
@@ -19,19 +43,21 @@ export default async function Profile({
       : "/workspaces";
   return (
     <Shell
-      name="Account"
+      name={context?.name ?? "Account"}
+      color={context?.color}
+      platformMfa={u.totpEnabled}
       user={u.name}
       appearance={u.appearance}
       section="profile"
       platform={u.platform}
-      links={[
-        { key: "profile", label: "My profile", href: "/profile" },
-        {
-          key: "overview",
-          label: u.platform ? "Platform console" : "Dashboard",
-          href: back,
-        },
-      ]}
+      links={
+        u.platform
+          ? platformLinks
+          : (context?.links ?? [
+              { key: "profile", label: "My profile", href: "/profile" },
+              { key: "overview", label: "Businesses", href: back },
+            ])
+      }
     >
       <Heading eyebrow="ACCOUNT" title="My profile">
         <Link className="secondary" href={back}>
@@ -105,6 +131,7 @@ export default async function Profile({
           )}
         </Panel>
       )}
+      <SignOutButton />
     </Shell>
   );
 }

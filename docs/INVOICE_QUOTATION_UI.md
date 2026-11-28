@@ -1,0 +1,3 @@
+# Invoice and quotation workflow revision
+
+Implement the approved shared searchable customer/service selectors, linked applicant dialog and profile fields, automatic staff branch selection, explicit per-tab/session Bulk Entry Mode, and administrator-controlled company VAT. Existing businesses enable VAT only when a TRN exists. Preserve issued snapshots/PDFs; remove bank output from new documents and editable drafts. Multi-branch staff must select a specific branch in the header before creating a document. Owners retain form branch selection. Applicant identity fields retain existing sensitive-document permissions. Service document requirements are deferred. Validate locally before any deployment.

@@ -1,3 +1,4 @@
+import { platformLinks } from "@/lib/navigation";
 import Link from "next/link";
 import { requirePlatform } from "@/lib/auth";
 import { scoped } from "@/lib/db";
@@ -68,13 +69,6 @@ export default async function Platform({
       take: 100,
     }),
   }));
-  const links = [
-    ["overview", "Overview"],
-    ["tenants", "Tenants"],
-    ["plans", "Plans"],
-    ["payments", "Payments"],
-    ["audit", "Audit log"],
-  ].map(([key, label]) => ({ key, label, href: `/platform?tab=${key}` }));
   return (
     <Shell
       platform
@@ -83,7 +77,7 @@ export default async function Platform({
       user={user.name}
       appearance={user.appearance}
       section={tab}
-      links={links}
+      links={platformLinks}
     >
       <Heading
         eyebrow="PLATFORM MANAGEMENT"

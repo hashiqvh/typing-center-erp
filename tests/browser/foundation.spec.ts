@@ -719,6 +719,21 @@ test("owner creates staff login from Employees; staff is limited to its role and
     where: { tenantId, user: { email } },
   });
   expect(member.branchIds).toHaveLength(1);
+  await page.getByRole("link", { name: "My profile", exact: true }).click();
+  await expect(
+    page
+      .locator("aside")
+      .getByRole("button", { name: "Sign out", exact: true }),
+  ).toHaveCount(0);
+  await page.waitForURL("**/profile?*");
+  const profileUrl = page.url();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(profileUrl);
+  expect(
+    (await page.context().cookies()).some((c) => c.name === "erp_session"),
+  ).toBe(true);
+  page.once("dialog", (dialog) => dialog.accept());
   await page
     .getByRole("button", { name: "Sign out", exact: true })
     .press("Enter");
@@ -741,7 +756,31 @@ test("owner creates staff login from Employees; staff is limited to its role and
   await expect(page.getByLabel("Switch branch", { exact: true })).toHaveCount(
     0,
   );
-  await expect(page.locator(".sidebar-bottom")).toContainText("Main branch");
+
+  const secondBranch = await admin.branch.create({
+    data: { tenantId, name: "Assigned second branch", code: "STAFF2" },
+  });
+  const forbiddenBranch = await admin.branch.create({
+    data: { tenantId, name: "Unassigned branch", code: "PRIVATE" },
+  });
+  await admin.membership.update({
+    where: { id: member.id },
+    data: { branchIds: [...member.branchIds, secondBranch.id] },
+  });
+  await page.reload();
+  const switcher = page
+    .locator("header")
+    .getByLabel("Switch branch", { exact: true });
+  await expect(switcher.locator("option")).toHaveCount(3);
+  await expect(
+    switcher.locator(`option[value="${forbiddenBranch.id}"]`),
+  ).toHaveCount(0);
+  await switcher.selectOption(secondBranch.id);
+  await expect(switcher).toHaveValue(secondBranch.id);
+  await page.goto(`/t/${tenantId}/overview?branch=${forbiddenBranch.id}`);
+  await expect(
+    page.getByText("This workspace could not be opened.", { exact: true }),
+  ).toBeVisible();
   await page.goto(`/t/${tenantId}/customers?id=new`);
   await expect(
     page.getByRole("heading", { name: "New customer", exact: true }),

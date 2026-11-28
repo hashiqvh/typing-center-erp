@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { scoped } from "@/lib/db";
 import { Heading, Badge } from "@/components/ui";
-import { logout } from "../auth-actions";
+import { SignOutButton } from "@/components/sign-out-button";
 import { requestDomain } from "@/lib/request-domain";
 export default async function Workspaces() {
   const u = await requireUser();
@@ -63,9 +63,7 @@ export default async function Workspaces() {
           No active memberships. Ask your business owner for an invitation.
         </p>
       )}
-      <form action={logout}>
-        <button className="secondary">Sign out</button>
-      </form>
+      <SignOutButton />
     </main>
   );
 }

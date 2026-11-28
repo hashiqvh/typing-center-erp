@@ -123,3 +123,11 @@ export const financeSections = [
   "approvals",
   "closing",
 ];
+
+export const platformLinks = [
+  ["overview", "Overview"],
+  ["tenants", "Tenants"],
+  ["plans", "Plans"],
+  ["payments", "Payments"],
+  ["audit", "Audit log"],
+].map(([key, label]) => ({ key, label, href: `/platform?tab=${key}` }));

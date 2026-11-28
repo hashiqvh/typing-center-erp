@@ -44,6 +44,7 @@ test.beforeAll(async () => {
       planId,
       address: "Al Karama, Dubai, UAE",
       taxNumber: "100000000000003",
+      vatEnabled: true,
       renewsAt: new Date(Date.now() + 86400000),
     },
   });
@@ -377,7 +378,7 @@ test("customer → service → quotation → invoice → payment, private upload
     page.getByRole("link", { name: /Employment package/ }),
   ).toBeVisible();
   await page.goto(`/t/${tenantId}/quotations?id=new`);
-  await page.getByLabel("Catalog service").selectOption(packageId);
+  await selectService(page, packageId);
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await expect(page.getByLabel("Line 1 description")).toHaveValue(
     "Entry permit",
@@ -388,9 +389,9 @@ test("customer → service → quotation → invoice → payment, private upload
     fullPage: true,
   });
   await page.goto(`/t/${tenantId}/quotations?id=new`);
-  await page.getByLabel("Customer", { exact: true }).selectOption(customerId);
+  await selectCustomer(page, customerId);
   await page.getByLabel("Branch", { exact: true }).selectOption(branchId);
-  await page.getByLabel("Catalog service").selectOption(serviceId);
+  await selectService(page, serviceId);
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await expect(page.getByLabel("Line 1 description")).toHaveValue(
     "Government fee",
@@ -434,7 +435,7 @@ test("customer → service → quotation → invoice → payment, private upload
     fullPage: true,
   });
   await page.goto(`/t/${tenantId}/payments?id=new`);
-  await page.getByLabel("Customer", { exact: true }).selectOption(customerId);
+  await selectCustomer(page, customerId);
   await page.getByLabel("Branch", { exact: true }).selectOption(branchId);
   await page.getByLabel("Amount received (AED)").fill("350");
   await page.getByLabel("Payment reference").fill(`bank-${suffix}`);
@@ -573,7 +574,7 @@ test("bank details, service quotation discounts and personal profile", async ({
   await expect(page.getByLabel("Line 1 description")).toHaveValue(
     "Government fee",
   );
-  await page.getByLabel("Customer", { exact: true }).selectOption(customerId);
+  await selectCustomer(page, customerId);
   await page.getByLabel("Branch", { exact: true }).selectOption(branchId);
   await page.getByLabel("Overall discount (AED)", { exact: true }).fill("15");
   await expect(
@@ -618,7 +619,7 @@ test("bank details, service quotation discounts and personal profile", async ({
   await expect(page.getByRole("heading", { name: /MAIN-QUO-/ })).toBeVisible();
   const bill = await root.bill.findUniqueOrThrow({ where: { id } });
   expect(bill.total.toFixed(2)).toBe("285.00");
-  expect((bill.snapshot as any).bank.bankName).toBe("Demo Bank");
+  expect((bill.snapshot as any).bank).toBeUndefined();
   const pdf = await page.request.get(`/t/${tenantId}/print/bill/${id}`);
   expect(pdf.status()).toBe(200);
   await writeFile(
@@ -626,9 +627,9 @@ test("bank details, service quotation discounts and personal profile", async ({
     await pdf.body(),
   );
   await page.goto(`/t/${tenantId}/invoices?id=new`);
-  await page.getByLabel("Customer", { exact: true }).selectOption(customerId);
+  await selectCustomer(page, customerId);
   await page.getByLabel("Branch", { exact: true }).selectOption(branchId);
-  await page.getByLabel("Catalog service").selectOption(serviceId);
+  await selectService(page, serviceId);
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   const paidId = await followSaved(page, "invoices");
@@ -728,18 +729,16 @@ test("blueprint screens, partial package selection, working date and queued emai
     },
   });
   await page.goto(`/t/${tenantId}/quotations?id=new`);
-  await page.getByLabel("Customer", { exact: true }).selectOption(customerId);
-  await page.getByLabel("Catalog service").selectOption(service.id);
+  await selectCustomer(page, customerId);
+  await selectService(page, service.id);
   await page.getByLabel("ID application · AED 20").uncheck();
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await expect(page.getByLabel("Line 1 description")).toHaveValue(
     "Medical appointment",
   );
   await expect(page.getByLabel("Line 2 description")).toHaveCount(0);
-  await page.getByLabel("Supply date", { exact: true }).fill("2026-11-27");
-  await page
-    .getByRole("button", { name: "Use this date for next documents" })
-    .click();
+  await page.getByLabel("Bulk Entry Mode", { exact: true }).check();
+  await page.getByLabel("Working date", { exact: true }).fill("2026-11-27");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await followSaved(page);
   await page.goto(`/t/${tenantId}/invoices?id=new`);
@@ -755,7 +754,7 @@ test("blueprint screens, partial package selection, working date and queued emai
     page.getByRole("heading", { name: "Application workflows", exact: true }),
   ).toBeVisible();
   await page.goto(`/t/${tenantId}/notifications`);
-  await page.getByLabel("Customer", { exact: true }).selectOption(customerId);
+  await selectCustomer(page, customerId);
   await page
     .getByLabel("Subject", { exact: true })
     .fill("Your application update");
@@ -844,4 +843,252 @@ test("staff cannot see issued invoices through filters, other assigned jobs, rec
   await expect(
     page.getByRole("heading", { name: "This workspace could not be opened." }),
   ).toBeVisible();
+});
+
+async function selectCustomer(
+  page: import("@playwright/test").Page,
+  id: string,
+) {
+  if (await page.locator('select[name="customerId"]').count()) {
+    await page.locator('select[name="customerId"]').selectOption(id);
+    return;
+  }
+  const customer = await root.customer.findUniqueOrThrow({ where: { id } });
+  await page.getByRole("button", { name: /^Customer / }).click();
+  await page
+    .getByRole("combobox", { name: "Search customer", exact: true })
+    .fill(customer.name);
+  await page.getByRole("option", { name: customer.name, exact: true }).click();
+  const applicant = page.getByLabel("Applicant", { exact: true });
+  if (await applicant.count()) {
+    await expect(applicant).toBeEnabled();
+    await applicant.selectOption("self");
+  }
+}
+async function selectService(
+  page: import("@playwright/test").Page,
+  id: string,
+) {
+  const service = await root.service.findUniqueOrThrow({ where: { id } });
+  await page.getByRole("button", { name: /^Service or package / }).click();
+  await page
+    .getByRole("combobox", { name: "Search service or package", exact: true })
+    .fill(service.name);
+  await page
+    .getByRole("option", {
+      name: service.location
+        ? `${service.name} (${service.location})`
+        : service.name,
+      exact: true,
+    })
+    .click();
+}
+
+test("shared selectors, linked applicants, bulk dates and company VAT", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await root.customer.createMany({
+    data: Array.from({ length: 55 }, (_, i) => ({
+      tenantId,
+      name: `Lookup Contact ${String(i).padStart(2, "0")}`,
+      kind: "individual",
+      phone: `050555${String(i).padStart(4, "0")}`,
+      address: "Dubai",
+    })),
+  });
+  const customer = await root.customer.findFirstOrThrow({
+    where: { tenantId, name: "Lookup Contact 54" },
+  });
+  await root.customerDocument.createMany({
+    data: [
+      {
+        tenantId,
+        customerId: customer.id,
+        kind: "passport",
+        number: "PX-908070",
+      },
+      {
+        tenantId,
+        customerId: customer.id,
+        kind: "emirates_id",
+        number: "784-2020-1234567-1",
+      },
+    ],
+  });
+  const service = await root.service.create({
+    data: {
+      tenantId,
+      name: "Lookup typing",
+      estimatedCost: 0,
+      category: "Typing",
+      serviceFee: 105,
+      governmentFee: 0,
+      otherFee: 0,
+      serviceTax: "standard",
+    },
+  });
+  await login(page);
+  await page.goto(`/t/${tenantId}/branding`);
+  await page.getByLabel("VAT registered", { exact: true }).uncheck();
+  await expect(
+    page.getByLabel("Tax registration number", { exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(page.getByText("Changes saved.", { exact: true })).toBeVisible();
+  await page.goto(`/t/${tenantId}/quotations?id=new`);
+  const first = await (
+    await page.request.get(
+      `/t/${tenantId}/lookups?type=customers&paginated=1&q=Lookup%20Contact`,
+    )
+  ).json();
+  expect(first.items).toHaveLength(50);
+  expect(first.hasMore).toBe(true);
+  const second = await (
+    await page.request.get(
+      `/t/${tenantId}/lookups?type=customers&paginated=1&q=Lookup%20Contact&page=1`,
+    )
+  ).json();
+  expect(second.items).toHaveLength(5);
+  for (const term of [
+    "Lookup Contact 54",
+    "0505550054",
+    "PX908070",
+    "784202012345671",
+  ]) {
+    await page.getByRole("button", { name: /^Customer / }).click();
+    await page
+      .getByRole("combobox", { name: "Search customer", exact: true })
+      .fill(term);
+    await page
+      .getByRole("option", { name: customer.name, exact: true })
+      .click();
+  }
+  await page.getByLabel("Applicant", { exact: true }).selectOption("add");
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByLabel("Full name", { exact: true })
+    .fill("Dependent Person");
+  await dialog.getByLabel("Phone number", { exact: true }).fill("0509998888");
+  await dialog
+    .getByLabel("Relationship", { exact: true })
+    .selectOption("other");
+  await dialog
+    .getByLabel("Specify relationship", { exact: true })
+    .fill("Guardian");
+  await dialog.getByLabel("Passport number", { exact: true }).fill("P-555");
+  await dialog.getByLabel("Emirates ID", { exact: true }).fill("784-999");
+  await dialog
+    .getByLabel("Additional details", { exact: true })
+    .fill("Call primary customer");
+  await dialog
+    .getByRole("button", { name: "Save applicant", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  const applicant = await root.applicant.findFirstOrThrow({
+    where: { tenantId, customerId: customer.id, name: "Dependent Person" },
+  });
+  await expect(page.getByLabel("Applicant", { exact: true })).toHaveValue(
+    applicant.id,
+  );
+  expect(applicant.relationship).toBe("Guardian");
+  expect(applicant.phone).toBe("0509998888");
+  expect(
+    await root.bill.count({ where: { tenantId, customerId: customer.id } }),
+  ).toBe(0);
+  await selectService(page, service.id);
+  await page.getByRole("button", { name: "Add service", exact: true }).click();
+  await expect(
+    page.getByRole("columnheader", { name: "VAT", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText("Prices include VAT.", { exact: false }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText("Bank details on PDF", { exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByLabel("Service location filter")).toHaveCount(0);
+  await page.getByLabel("Bulk Entry Mode", { exact: true }).check();
+  await page.getByLabel("Working date", { exact: true }).fill("2026-11-27");
+  await mkdir(".data/document-workflow", { recursive: true });
+  await page.screenshot({
+    path: ".data/document-workflow/quotation-no-vat.png",
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const id = await followSaved(page);
+  const bill = await root.bill.findUniqueOrThrow({ where: { id } });
+  expect(bill.tax.toFixed(2)).toBe("0.00");
+  expect(bill.total.toFixed(2)).toBe("105.00");
+  expect(bill.bankId).toBeNull();
+  const pdf = await page.request.get(
+    `/t/${tenantId}/print/bill/${id}?preview=1`,
+  );
+  expect(pdf.status()).toBe(200);
+  await writeFile(".data/document-workflow/no-vat.pdf", await pdf.body());
+  await page.clock.install({ time: new Date("2026-11-28T19:55:00Z") });
+  await page.clock.setSystemTime(new Date("2026-11-28T20:05:00Z"));
+  await page.goto(`/t/${tenantId}/invoices?id=new`);
+  await expect(page.getByLabel("Supply date", { exact: true })).toHaveValue(
+    "2026-11-27",
+  );
+  await page.getByLabel("Bulk Entry Mode", { exact: true }).uncheck();
+  await expect(page.getByLabel("Supply date", { exact: true })).toHaveValue(
+    "2026-11-29",
+  );
+  await selectCustomer(page, customer.id);
+  await expect(
+    page
+      .getByLabel("Applicant", { exact: true })
+      .locator(`option[value="${applicant.id}"]`),
+  ).toHaveCount(1);
+  await page.goto(`/t/${tenantId}/branding`);
+  await page.getByLabel("VAT registered", { exact: true }).check();
+  await page
+    .getByLabel("Tax registration number", { exact: true })
+    .fill("100000000000003");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(page.getByText("Changes saved.", { exact: true })).toBeVisible();
+  await page.goto(`/t/${tenantId}/invoices?id=new`);
+  await selectCustomer(page, customer.id);
+  await selectService(page, service.id);
+  await page.getByRole("button", { name: "Add service", exact: true }).click();
+  await expect(
+    page.getByRole("columnheader", { name: "VAT", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Line 1 tax", { exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const taxable = await followSaved(page, "invoices");
+  const taxablePdf = await page.request.get(
+    `/t/${tenantId}/print/bill/${taxable}?preview=1`,
+  );
+  await writeFile(".data/document-workflow/vat.pdf", await taxablePdf.body());
+  await login(page, staffEmail);
+  await page.goto(`/t/${tenantId}/quotations?id=new`);
+  await expect(page.getByLabel("Branch", { exact: true })).toHaveCount(0);
+  await expect(page.locator('input[name="branchId"]')).toHaveValue(branchId);
+  const staff = await root.membership.findFirstOrThrow({
+    where: { tenantId, user: { email: staffEmail } },
+  });
+  await root.membership.update({
+    where: { id: staff.id },
+    data: { branchIds: [branchId, otherBranch] },
+  });
+  await page.reload();
+  await expect(
+    page.getByText(
+      "Select a specific branch in the header to create this document.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await page
+    .getByLabel("Switch branch", { exact: true })
+    .selectOption(otherBranch);
+  await expect(page).toHaveURL(`/t/${tenantId}/quotations`);
+  await expect(page.getByLabel("Switch branch", { exact: true })).toHaveValue(
+    otherBranch,
+  );
+  // The header returns to the list; create the next document in that branch.
+  await page.goto(`/t/${tenantId}/quotations?id=new`);
+  await expect(page.locator('input[name="branchId"]')).toHaveValue(otherBranch);
 });

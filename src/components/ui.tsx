@@ -21,13 +21,11 @@ import {
   Palette,
   CreditCard,
   ScrollText,
-  LogOut,
   ArrowUpRight,
   Layers3,
   GitBranch,
 } from "lucide-react";
 import { Fragment, type ReactNode, type CSSProperties } from "react";
-import { logout } from "@/app/auth-actions";
 export function Field({
   label,
   name,
@@ -294,39 +292,34 @@ export async function Shell({
                 : "Platform administrator"
               : "Your business."}
           </div>
-          {tenantId && branchData.length > 1 && (
-            <BranchSwitcher
-              tenantId={tenantId}
-              branches={branchData}
-              value={
-                branchData.some((b) => b.id === selectedBranch)
-                  ? selectedBranch
-                  : ""
-              }
-            />
-          )}
-          {tenantId && branchData.length === 1 && (
-            <small className="muted">{branchData[0].name}</small>
-          )}
           {membershipCount > 1 && (
             <Link className="switch" href="/workspaces">
               Switch business <ArrowUpRight size={15} />
             </Link>
           )}
-          <form action={logout}>
-            <button className="logout">
-              <LogOut size={17} /> Sign out
-            </button>
-          </form>
         </div>
       </aside>
       <div className="main">
         <header className="topbar">
           <span className="workspace-title">
             {platform ? "Platform" : name} <span className="slash">/</span>{" "}
-            {links.find((l) => l.key === section)?.label ?? "Overview"}
+            {section === "profile"
+              ? "My profile"
+              : (links.find((l) => l.key === section)?.label ?? "Overview")}
           </span>
           <div className="topbar-actions">
+            {tenantId && branchData.length > 1 && (
+              <BranchSwitcher
+                tenantId={tenantId}
+                branches={branchData}
+                value={
+                  branchData.some((b) => b.id === selectedBranch)
+                    ? selectedBranch
+                    : ""
+                }
+              />
+            )}
+
             <ThemeToggle
               appearance={appearance}
               cookieName={platform ? "platform-theme" : "workspace-theme"}

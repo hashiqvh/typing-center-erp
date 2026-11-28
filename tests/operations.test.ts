@@ -1,3 +1,6 @@
+import { documentHtml } from "../src/lib/pdf";
+import { loadPrintDocument } from "../src/lib/print-document";
+import { saveApplicant, selfApplicant } from "../src/lib/applicants";
 import { catalogLines } from "../src/lib/catalog-lines";
 import { serviceLabel } from "../src/lib/service-locations";
 import { packageLines, packageTotals } from "../src/lib/service-packages";
@@ -149,6 +152,7 @@ test("operations: lifecycle, isolation, immutable documents and concurrent money
         renewsAt: new Date(Date.now() + 86400000),
         address: "Dubai, UAE",
         taxNumber: "100000000000003",
+        vatEnabled: true,
       },
       include: { plan: true },
     });
@@ -298,7 +302,7 @@ test("operations: lifecycle, isolation, immutable documents and concurrent money
           }),
         );
         const issued = await root.bill.findUniqueOrThrow({ where: { id } });
-        assert.equal((issued.snapshot as any).bank.bankName, "Test Bank");
+        assert.equal((issued.snapshot as any).bank, undefined);
         await assert.rejects(
           scoped(userId, tenantId, false, (tx) =>
             tx.bill.update({ where: { id }, data: { overallDiscount: 0 } }),
@@ -1231,6 +1235,140 @@ test("operations: lifecycle, isolation, immutable documents and concurrent money
           ).toFixed(2),
           "25.00",
         );
+      },
+    );
+
+    await t.test(
+      "company VAT is enforced, stale drafts require review and issued PDFs stay frozen",
+      async () => {
+        const enabledCtx = ctx;
+        const disabledCtx = {
+          ...ctx,
+          tenant: { ...ctx.tenant, vatEnabled: false, vatRevision: 1 },
+        };
+        const input = {
+          customerId,
+          applicantRecordId: "self",
+          branchId: ctx.member.branchIds[0],
+          supplyAt: new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Asia/Dubai",
+          }).format(new Date()),
+          dueAt: "2028-01-01",
+          lines: [{ ...line("105"), taxInclusive: true }],
+          bankId: "forged-bank",
+        };
+        const id = getId(
+          (await exec("quote.save", form(input), disabledCtx)).link,
+        );
+        const draft = await root.bill.findUniqueOrThrow({ where: { id } });
+        assert.equal(draft.tax.toFixed(2), "0.00");
+        assert.equal(draft.total.toFixed(2), "105.00");
+        assert.equal(draft.bankId, null);
+        assert.equal(draft.vatEnabled, false);
+        await assert.rejects(
+          exec("quote.issue", form({ id }), enabledCtx),
+          /VAT settings changed/,
+        );
+        await exec("quote.issue", form({ id }), disabledCtx);
+        const read = () =>
+          scoped(userId, tenantId, false, (tx) =>
+            loadPrintDocument(tx, enabledCtx, "bill", id),
+          );
+        const original = await documentHtml(await read());
+        assert(!original.includes("Net excluding VAT"));
+        assert(!original.includes("VAT after discount"));
+        assert(!original.includes("Bank details"));
+        assert(!original.includes("TRN /"));
+        await root.tenant.update({
+          where: { id: tenantId },
+          data: { vatEnabled: true, vatRevision: 2 },
+        });
+        assert.equal(await documentHtml(await read()), original);
+        const taxable = getId(
+          (await exec("quote.save", form(input), enabledCtx)).link,
+        );
+        const taxableBill = await root.bill.findUniqueOrThrow({
+          where: { id: taxable },
+        });
+        assert.equal(taxableBill.tax.toFixed(2), "5.00");
+        assert.equal(taxableBill.total.toFixed(2), "105.00");
+        const limited = {
+          ...ctx,
+          role: {
+            ...ctx.role,
+            owner: false,
+            permissions: [
+              "quotes.create",
+              "customers.edit",
+              "pricing.override",
+            ],
+          },
+        };
+        const forced = getId(
+          (
+            await exec(
+              "quote.save",
+              form({
+                ...input,
+                lines: [
+                  { ...line("105"), taxInclusive: true, taxTreatment: "zero" },
+                ],
+              }),
+              limited,
+            )
+          ).link,
+        );
+        assert.equal(
+          (
+            await root.bill.findUniqueOrThrow({ where: { id: forced } })
+          ).tax.toFixed(2),
+          "5.00",
+        );
+      },
+    );
+    await t.test(
+      "linked applicants retain details and Self is reused without identity disclosure",
+      async () => {
+        const f = form({
+          customerId,
+          name: "Applicant Parent",
+          relationship: "parent",
+          phone: "0501231234",
+          passport: "P-123",
+          emiratesId: "784-123",
+          details: "Contact in evening",
+        });
+        const row = await scoped(userId, tenantId, false, (tx) =>
+          saveApplicant(tx, ctx, f),
+        );
+        assert.equal(row.phone, "0501231234");
+        assert.equal(row.details, "Contact in evening");
+        const restricted = {
+          ...ctx,
+          role: { ...ctx.role, owner: false, permissions: ["customers.edit"] },
+        };
+        await assert.rejects(
+          scoped(userId, tenantId, false, (tx) =>
+            saveApplicant(tx, restricted, f),
+          ),
+          /Identity document access/,
+        );
+        const first = await scoped(userId, tenantId, false, (tx) =>
+          selfApplicant(tx, ctx, customerId),
+        );
+        const second = await scoped(userId, tenantId, false, (tx) =>
+          selfApplicant(tx, ctx, customerId),
+        );
+        assert.equal(first.id, second.id);
+        f.set("relationship", "other");
+        await assert.rejects(
+          scoped(userId, tenantId, false, (tx) => saveApplicant(tx, ctx, f)),
+        );
+        f.set("otherRelationship", "Guardian");
+        const other = await scoped(userId, tenantId, false, (tx) =>
+          saveApplicant(tx, ctx, f),
+        );
+        assert.equal(other.relationship, "Guardian");
       },
     );
   } finally {

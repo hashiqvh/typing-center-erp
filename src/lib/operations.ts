@@ -1,3 +1,5 @@
+import { documentVatLines } from "./document-vat";
+import { selfApplicant } from "./applicants";
 import { queueAutomaticEvent } from "./notifications";
 import { workflowSettings } from "./workflow-settings";
 import { runPetty } from "./petty-cash";
@@ -7,7 +9,7 @@ import {
   createInvoiceApplications,
 } from "./blueprint-operations";
 import { Prisma } from "@prisma/client";
-import { bankSchema, bankSnapshot } from "./bank-details";
+import { bankSchema } from "./bank-details";
 import { catalogLines } from "./catalog-lines";
 import { serviceLabel } from "./service-locations";
 import {
@@ -239,9 +241,13 @@ export async function runOperation(
       throw new Error(
         "This request key was already used for a different operation",
       );
-    return previous.result as { success: string; link?: string };
+    return previous.result as {
+      success: string;
+      link?: string;
+      applicantId?: string;
+    };
   }
-  let result: { success: string; link?: string } = {
+  let result: { success: string; link?: string; applicantId?: string } = {
     success: "Changes saved.",
   };
   let target = "";
@@ -687,14 +693,24 @@ export async function runOperation(
         ),
       },
     });
-    const assignmentNames=userId!==job.assigneeId ? await tx.membership.findMany({where:{tenantId,userId:{in:[userId,job.assigneeId]}},include:{user:{select:{name:true}}}}) : [];
+    const assignmentNames =
+      userId !== job.assigneeId
+        ? await tx.membership.findMany({
+            where: { tenantId, userId: { in: [userId, job.assigneeId] } },
+            include: { user: { select: { name: true } } },
+          })
+        : [];
     await tx.jobEvent.create({
       data: {
         tenantId,
         jobId: job.id,
         actorId: ctx.userId,
         status,
-        note: val(f, "eventNote", 1, 1000) + (userId!==job.assigneeId ? ` · Reassigned from ${assignmentNames.find(m=>m.userId===job.assigneeId)?.user.name??"Former employee"} to ${assignmentNames.find(m=>m.userId===userId)?.user.name??"Employee"}` : ""),
+        note:
+          val(f, "eventNote", 1, 1000) +
+          (userId !== job.assigneeId
+            ? ` · Reassigned from ${assignmentNames.find((m) => m.userId === job.assigneeId)?.user.name ?? "Former employee"} to ${assignmentNames.find((m) => m.userId === userId)?.user.name ?? "Employee"}`
+            : ""),
       },
     });
     target = job.id;
@@ -752,10 +768,14 @@ export async function runOperation(
     if (!customer.active) throw new Error("Customer is archived");
     if (billId) {
       const existing = await checkBill(tx, ctx, billId);
+      if (!ctx.role.owner && existing.branchId !== branchId)
+        throw new Error("An existing draft must stay in its original branch");
       if (existing.kind !== kind || existing.status !== "draft")
         throw new Error("Only drafts can be edited");
     }
     let applicantRecordId = val(f, "applicantRecordId") || null;
+    if (applicantRecordId === "self")
+      applicantRecordId = (await selfApplicant(tx, ctx, customerId)).id;
     if (applicantRecordId === "new") {
       permitted(ctx, "customers.edit");
       const name = val(f, "applicantName", 1, 150),
@@ -763,13 +783,18 @@ export async function runOperation(
       const existing = await tx.applicant.findFirst({
         where: { tenantId, customerId, name, relationship, active: true },
       });
-      applicantRecordId = (
-        existing ??
-        (await tx.applicant.create({
-          data: { tenantId, customerId, name, relationship },
-        }))
-      ).id;
+      applicantRecordId =
+        relationship === "self"
+          ? (await selfApplicant(tx, ctx, customerId)).id
+          : (
+              existing ??
+              (await tx.applicant.create({
+                data: { tenantId, customerId, name, relationship },
+              }))
+            ).id;
     }
+    if (!applicantRecordId)
+      throw new Error("Select an applicant before saving this document");
     if (applicantRecordId)
       await tx.applicant.findFirstOrThrow({
         where: { id: applicantRecordId, tenantId, customerId, active: true },
@@ -779,7 +804,7 @@ export async function runOperation(
       : "service_only";
     const overallDiscount = money(f, "overallDiscount");
     const totals = calculateLines(
-      parsed(f, "lines"),
+      await documentVatLines(tx, ctx, parsed(f, "lines")),
       overallDiscount,
       pricePolicy === "service_only",
     );
@@ -830,7 +855,8 @@ export async function runOperation(
         if (
           !expected ||
           (!mayAdjust && !decimal(expected.unitPrice).eq(line.unitPrice)) ||
-          expected.taxTreatment !== line.taxTreatment ||
+          (ctx.tenant.vatEnabled &&
+            expected.taxTreatment !== line.taxTreatment) ||
           expected.category !== line.category ||
           line.taxInclusive !== true
         )
@@ -839,12 +865,6 @@ export async function runOperation(
           );
       }
     }
-    const bankId = val(f, "bankId") || null;
-    const bank = bankId
-      ? await tx.bankDetail.findUniqueOrThrow({
-          where: { tenantId_id: { tenantId, id: bankId }, active: true },
-        })
-      : null;
     const supplyAt = date(f, "supplyAt", true)!,
       dueAt = date(f, "dueAt", true)!;
     if (dueAt < supplyAt)
@@ -856,8 +876,10 @@ export async function runOperation(
       overallDiscount,
       pricePolicy,
       applicantRecordId,
-      bankId,
-      bankDetails: bank ? json(bankSnapshot(bank)) : Prisma.DbNull,
+      bankId: null,
+      bankDetails: Prisma.DbNull,
+      vatEnabled: ctx.tenant.vatEnabled,
+      vatRevision: ctx.tenant.vatRevision,
       lines: json(totals.lines),
       subtotal: totals.subtotal,
       discount: totals.discount,
@@ -882,6 +904,13 @@ export async function runOperation(
       bill.status !== "draft"
     )
       throw new Error("Only a matching draft can be issued");
+    if (
+      bill.vatEnabled !== ctx.tenant.vatEnabled ||
+      bill.vatRevision !== ctx.tenant.vatRevision
+    )
+      throw new Error(
+        "Company VAT settings changed. Edit, review and save this draft before issuing.",
+      );
     if (bill.total.lte(0))
       throw new Error("Document total must be greater than zero");
     if (bill.kind === "quote" && (!bill.dueAt || bill.dueAt < new Date()))
@@ -893,7 +922,7 @@ export async function runOperation(
       throw new Error(
         "Set your 15-digit business TRN before issuing taxable documents",
       );
-    if (ctx.tenant.taxNumber && !/^\d{15}$/.test(ctx.tenant.taxNumber))
+    if (ctx.tenant.vatEnabled && !/^\d{15}$/.test(ctx.tenant.taxNumber))
       throw new Error("Your business TRN must contain 15 digits");
     if (bill.kind === "invoice" && !bill.applicantRecordId)
       throw new Error(
@@ -919,7 +948,7 @@ export async function runOperation(
           }
         : {}),
       ...(await snapshot(tx, ctx, bill.branchId, bill.customerId)),
-      ...(bill.bankDetails ? { bank: bill.bankDetails } : {}),
+      vatEnabled: bill.vatEnabled,
     };
     if (!snap.seller.address)
       throw new Error("Add your business address before issuing documents");
@@ -1062,8 +1091,10 @@ export async function runOperation(
         version: old.version + 1,
         pricePolicy: old.pricePolicy,
         overallDiscount: old.overallDiscount,
-        bankId: old.bankId,
-        bankDetails: old.bankDetails ? json(old.bankDetails) : Prisma.DbNull,
+        bankId: null,
+        bankDetails: Prisma.DbNull,
+        vatEnabled: old.vatEnabled,
+        vatRevision: old.vatRevision,
         lines: json(old.lines),
         subtotal: old.subtotal,
         discount: old.discount,
@@ -1109,10 +1140,10 @@ export async function runOperation(
           sourceQuoteId: quote.id,
           pricePolicy: quote.pricePolicy,
           overallDiscount: quote.overallDiscount,
-          bankId: quote.bankId,
-          bankDetails: quote.bankDetails
-            ? json(quote.bankDetails)
-            : Prisma.DbNull,
+          bankId: null,
+          bankDetails: Prisma.DbNull,
+          vatEnabled: quote.vatEnabled,
+          vatRevision: quote.vatRevision,
           lines: json(quote.lines),
           subtotal: quote.subtotal,
           discount: quote.discount,

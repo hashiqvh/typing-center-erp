@@ -61,6 +61,8 @@ model Tenant {
  email String @default("")
  phone String @default("")
  address String @default("")
+ vatEnabled Boolean @default(false)
+ vatRevision Int @default(0)
  taxNumber String @default("")
  footer String @default("")
  color String @default("#34363a")
@@ -291,6 +293,8 @@ model BankDetail {
  @@unique([tenantId,id])
 }
 model Bill {
+ vatEnabled Boolean?
+ vatRevision Int?
  pricePolicy String @default("legacy")
 
  applicantRecordId String?
@@ -626,6 +630,8 @@ model Applicant {
  id String @id @default(cuid())
  tenantId String
  customerId String
+ phone String @default("")
+ details String @default("")
  name String
  relationship String @default("self")
  passport String @default("")

@@ -1,3 +1,4 @@
+import { CompanyVat } from "@/components/company-vat";
 import { PettyCashPage } from "@/components/petty-cash-page";
 import { ReportsPage } from "@/components/reports-page";
 import { NotificationsPage } from "@/components/notifications-page";
@@ -412,12 +413,7 @@ export default async function Workspace({
                 value={t.address}
                 required={false}
               />
-              <Field
-                label="Tax registration number"
-                name="taxNumber"
-                value={t.taxNumber}
-                required={false}
-              />
+              <CompanyVat enabled={t.vatEnabled} taxNumber={t.taxNumber} />
               <Field
                 label="Document footer & terms"
                 name="footer"

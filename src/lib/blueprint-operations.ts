@@ -1,3 +1,4 @@
+import { saveApplicant } from "./applicants";
 import { queueNotification } from "./notifications";
 import { settingsSchema } from "./workflow-settings";
 import { openPeriod, today } from "./finance-ledger";
@@ -292,31 +293,14 @@ export async function runBlueprint(
     };
   }
   if (op === "applicant.save") {
-    const customerId = value(f, "customerId", true);
-    const customer = await checkCustomer(tx, ctx, customerId);
-    if (!customer.active) throw Error("Customer is archived");
-    const id = value(f, "id");
-    if (id)
-      await tx.applicant.findFirstOrThrow({
-        where: { id, tenantId, customerId },
-      });
-    const data = {
-      name: value(f, "name", true),
-      relationship: value(f, "relationship") || "self",
-      ...(can(ctx.role, "documents.view")
-        ? { passport: value(f, "passport"), emiratesId: value(f, "emiratesId") }
-        : {}),
-      active: f.get("active") !== "false",
-    };
-    // Identity access is independently protected from basic customer access.
-    if (data.passport || data.emiratesId) permitted(ctx, "documents.view");
-    if (id) await tx.applicant.update({ where: { id }, data });
-    else await tx.applicant.create({ data: { ...data, tenantId, customerId } });
+    const applicant = await saveApplicant(tx, ctx, f);
     return {
       success: "Applicant saved.",
-      link: `/t/${tenantId}/customers?id=${customerId}`,
+      applicantId: applicant.id,
+      link: `/t/${tenantId}/customers?id=${applicant.customerId}`,
     };
   }
+
   if (op === "service.price") {
     const branchId = value(f, "branchId", true),
       serviceId = value(f, "serviceId", true),

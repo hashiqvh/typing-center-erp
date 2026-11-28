@@ -1,0 +1,1 @@
+ALTER TABLE "Session" ADD COLUMN "mfaSkipped" BOOLEAN NOT NULL DEFAULT false;

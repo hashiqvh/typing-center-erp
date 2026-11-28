@@ -1,0 +1,1 @@
+ALTER TABLE "Bill" ADD COLUMN "pricePolicy" TEXT NOT NULL DEFAULT 'legacy';

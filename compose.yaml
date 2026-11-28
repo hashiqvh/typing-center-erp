@@ -1,0 +1,44 @@
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: typing_center_erp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-db.sh:/docker-entrypoint-initdb.d/01-app-role.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d typing_center_erp"]
+      interval: 5s
+      retries: 10
+  migrate:
+    build:
+      context: .
+      target: build
+    environment:
+      DIRECT_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/typing_center_erp
+    command: sh -c 'npm run db:migrate && npx tsx scripts/apply-grants.ts'
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://typing_erp_app:${APP_DB_PASSWORD}@db:5432/typing_center_erp
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET}
+      APP_URL: ${APP_URL:?Set APP_URL}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+    volumes:
+      - private_uploads:/app/.data/uploads
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+volumes:
+  postgres_data:
+  private_uploads:

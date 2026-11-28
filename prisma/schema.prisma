@@ -1,0 +1,681 @@
+generator client {
+ provider = "prisma-client-js"
+}
+datasource db {
+ provider = "postgresql"
+}
+model User {
+ id String @id @default(cuid())
+ email String @unique
+ name String
+ password String
+ platform Boolean @default(false)
+ totpSecret String?
+ totpEnabled Boolean @default(false)
+ lastTotpStep Int @default(0)
+ appearance String @default("system")
+ createdAt DateTime @default(now())
+ sessions Session[]
+ memberships Membership[]
+}
+model Session {
+ id String @id
+ userId String
+ user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+ expiresAt DateTime
+ mfa Boolean @default(false)
+ mfaSkipped Boolean @default(false)
+ createdAt DateTime @default(now())
+ @@index([userId])
+}
+model Plan {
+ id String @id @default(cuid())
+ name String @unique
+ monthlyPrice Decimal @db.Decimal(12,2)
+ maxBranches Int
+ maxUsers Int
+ storageMb Int
+ tenants Tenant[]
+}
+model Tenant {
+ workflowSettings Json @default("{}")
+
+ storageUsedBytes BigInt @default(0)
+ id String @id @default(cuid())
+ name String
+ slug String @unique
+ arabicName String @default("")
+ email String @default("")
+ phone String @default("")
+ address String @default("")
+ taxNumber String @default("")
+ footer String @default("")
+ color String @default("#34363a")
+ logo Bytes?
+ logoType String?
+ status String @default("active")
+ subscription String @default("trial")
+ renewsAt DateTime
+ planId String
+ plan Plan @relation(fields:[planId], references:[id])
+ createdAt DateTime @default(now())
+ branches Branch[]
+ roles Role[]
+ memberships Membership[]
+ invitations Invitation[]
+ payments SubscriptionPayment[]
+ audits Audit[]
+}
+model Branch {
+ id String @id @default(cuid())
+ tenantId String
+ tenant Tenant @relation(fields:[tenantId], references:[id])
+ name String
+ code String
+ address String @default("")
+ phone String @default("")
+ footer String @default("")
+ active Boolean @default(true)
+ createdAt DateTime @default(now())
+ @@unique([tenantId,code])
+ @@unique([tenantId,id])
+}
+model Role {
+ id String @id @default(cuid())
+ tenantId String
+ tenant Tenant @relation(fields:[tenantId], references:[id])
+ name String
+ owner Boolean @default(false)
+ permissions String[]
+ memberships Membership[]
+ invitations Invitation[]
+ @@unique([tenantId,name])
+ @@unique([tenantId,id])
+}
+model Membership {
+ id String @id @default(cuid())
+ tenantId String
+ tenant Tenant @relation(fields:[tenantId], references:[id])
+ userId String
+ user User @relation(fields:[userId], references:[id])
+ roleId String
+ role Role @relation(fields:[tenantId,roleId], references:[tenantId,id])
+ branchIds String[]
+ active Boolean @default(true)
+ createdAt DateTime @default(now())
+ @@unique([tenantId,userId])
+ @@index([userId])
+}
+model Invitation {
+ id String @id @default(cuid())
+ tenantId String
+ tenant Tenant @relation(fields:[tenantId], references:[id])
+ email String
+ roleId String
+ role Role @relation(fields:[tenantId,roleId], references:[tenantId,id])
+ branchIds String[]
+ tokenHash String @unique
+ expiresAt DateTime
+ acceptedAt DateTime?
+ createdAt DateTime @default(now())
+ @@index([tenantId,email])
+}
+model SubscriptionPayment {
+ id String @id @default(cuid())
+ tenantId String
+ tenant Tenant @relation(fields:[tenantId], references:[id])
+ amount Decimal @db.Decimal(12,2)
+ reference String
+ paidAt DateTime @default(now())
+ @@unique([tenantId,reference])
+}
+model Audit {
+ id String @id @default(cuid())
+ tenantId String?
+ tenant Tenant? @relation(fields:[tenantId], references:[id])
+ actorId String
+ action String
+ detail String
+ createdAt DateTime @default(now())
+ @@index([tenantId,createdAt])
+}
+model AuthToken {
+ id String @id
+ userId String
+ expiresAt DateTime
+}
+model RateLimit {
+ id String @id
+ count Int
+ resetsAt DateTime
+}
+
+model Customer {
+ id String @id @default(cuid())
+ tenantId String
+ kind String @default("individual")
+ name String
+ arabicName String @default("")
+ email String @default("")
+ phone String @default("")
+ address String @default("")
+ taxNumber String @default("")
+ identification String @default("")
+ companyId String?
+ contacts Json @default("[]")
+ notes String @default("")
+ active Boolean @default(true)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([tenantId,id])
+ @@index([tenantId,name])
+}
+model ServiceCategory {
+ id String @id @default(cuid())
+ tenantId String
+ name String
+ parentId String?
+ @@unique([tenantId,id])
+ @@unique([tenantId,parentId,name])
+}
+model ServiceLocation {
+ id String @id @default(cuid())
+ tenantId String
+ name String
+ @@unique([tenantId,id])
+ @@unique([tenantId,name])
+}
+model Service {
+ locationId String?
+
+ location String @default("")
+ categoryId String?
+
+ kind String @default("single")
+ packageItems Json @default("[]")
+ id String @id @default(cuid())
+ tenantId String
+ name String
+ arabicName String @default("")
+ category String
+ governmentFee Decimal @db.Decimal(14,2)
+ serviceFee Decimal @db.Decimal(14,2)
+ otherFee Decimal @db.Decimal(14,2)
+ governmentTax String @default("outside")
+ serviceTax String @default("standard")
+ otherTax String @default("standard")
+ estimatedCost Decimal @db.Decimal(14,2)
+ checklist String[]
+ active Boolean @default(true)
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@unique([tenantId,name,location])
+}
+model Job {
+ applicantRecordId String?
+ componentKey String?
+ workflow Json?
+ submittedAt DateTime?
+ expiresAt DateTime?
+
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ customerId String
+ applicantId String?
+ serviceId String
+ assigneeId String
+ billId String?
+ title String
+ status String @default("new")
+ reference String @default("")
+ dueAt DateTime?
+ checklist Json @default("[]")
+ notes String @default("")
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([tenantId,id])
+ @@index([tenantId,branchId,status])
+}
+model JobEvent {
+ id String @id @default(cuid())
+ tenantId String
+ jobId String
+ actorId String
+ status String
+ note String
+ createdAt DateTime @default(now())
+ @@index([tenantId,jobId,createdAt])
+}
+model Asset {
+ documentType String @default("other")
+ uploadedBy String?
+ applicantRecordId String?
+
+ id String @id @default(cuid())
+ tenantId String
+ customerId String
+ jobId String?
+ name String
+ mime String
+ size Int
+ storageKey String @unique
+ expiresAt DateTime?
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@index([tenantId,customerId])
+}
+model BankDetail {
+ id String @id @default(cuid())
+ tenantId String
+ bankName String
+ accountHolder String
+ accountNumber String @default("")
+ iban String @default("")
+ swift String @default("")
+ isDefault Boolean @default(false)
+ active Boolean @default(true)
+ @@unique([tenantId,id])
+}
+model Bill {
+ pricePolicy String @default("legacy")
+
+ applicantRecordId String?
+ clonedFromId String?
+
+ overallDiscount Decimal @default(0) @db.Decimal(14,2)
+ bankId String?
+ bankDetails Json?
+
+ createdBy String
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ customerId String
+ kind String
+ status String @default("draft")
+ number String?
+ sourceQuoteId String?
+ parentId String?
+ version Int @default(1)
+ lines Json
+ subtotal Decimal @db.Decimal(14,2)
+ discount Decimal @db.Decimal(14,2)
+ tax Decimal @db.Decimal(14,2)
+ total Decimal @db.Decimal(14,2)
+ snapshot Json?
+ terms String @default("")
+ reason String @default("")
+ supplyAt DateTime
+ dueAt DateTime?
+ issuedAt DateTime?
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([tenantId,id])
+ @@unique([tenantId,number])
+ @@unique([tenantId,sourceQuoteId])
+ @@index([tenantId,branchId,kind,status])
+}
+model DocumentSequence {
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ kind String
+ prefix String
+ nextValue Int @default(1)
+ used Boolean @default(false)
+ @@unique([tenantId,branchId,kind])
+}
+model Receipt {
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ customerId String
+ number String
+ amount Decimal @db.Decimal(14,2)
+ method String
+ reference String
+ snapshot Json
+ paidAt DateTime
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@unique([tenantId,number])
+ @@unique([tenantId,branchId,reference])
+ @@index([tenantId,branchId,customerId])
+}
+model Allocation {
+ id String @id @default(cuid())
+ tenantId String
+ receiptId String
+ invoiceId String
+ amount Decimal @db.Decimal(14,2)
+ reason String
+ createdAt DateTime @default(now())
+ @@index([tenantId,invoiceId])
+ @@index([tenantId,receiptId])
+}
+model PaymentAdjustment {
+ id String @id @default(cuid())
+ tenantId String
+ receiptId String
+ kind String
+ amount Decimal @db.Decimal(14,2)
+ reason String
+ number String
+ snapshot Json
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@unique([tenantId,number])
+}
+model Operation {
+ id String @id @default(cuid())
+ tenantId String
+ key String
+ actorId String
+ kind String
+ fingerprint String
+ result Json
+ createdAt DateTime @default(now())
+ @@unique([tenantId,key])
+}
+
+model Supplier {
+ id String @id @default(cuid())
+ tenantId String
+ name String
+ email String @default("")
+ phone String @default("")
+ address String @default("")
+ taxNumber String @default("")
+ notes String @default("")
+ active Boolean @default(true)
+ @@unique([tenantId,id])
+ @@unique([tenantId,name])
+}
+model ExpenseCategory {
+ id String @id @default(cuid())
+ tenantId String
+ name String
+ active Boolean @default(true)
+ @@unique([tenantId,id])
+ @@unique([tenantId,name])
+}
+model Expense {
+ centralAccountId String?
+
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ supplierId String
+ categoryId String
+ jobId String?
+ createdBy String
+ number String
+ reference String
+ description String
+ net Decimal @db.Decimal(14,2)
+ tax Decimal @db.Decimal(14,2)
+ total Decimal @db.Decimal(14,2)
+ billDate String
+ dueDate String?
+ status String @default("draft")
+ snapshot Json?
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@unique([tenantId,branchId,supplierId,reference])
+ @@unique([tenantId,number])
+ @@index([tenantId,branchId,status])
+}
+model ExpenseFile {
+ id String @id @default(cuid())
+ tenantId String
+ expenseId String
+ name String
+ mime String
+ size Int
+ storageKey String @unique
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+}
+model ExpensePayment {
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ expenseId String
+ accountId String
+ amount Decimal @db.Decimal(14,2)
+ date String
+ reference String
+ reason String
+ reversedId String? @unique
+ createdBy String
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@unique([tenantId,branchId,reference])
+}
+model ExpenseCredit {
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ expenseId String
+ net Decimal @db.Decimal(14,2)
+ tax Decimal @db.Decimal(14,2)
+ total Decimal @db.Decimal(14,2)
+ date String
+ reason String
+ createdBy String
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+}
+model MoneyAccount {
+ central Boolean @default(false)
+ operatorIds String[] @default([])
+
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ name String
+ kind String
+ active Boolean @default(true)
+ @@unique([tenantId,id])
+ @@unique([tenantId,branchId,name])
+}
+model MoneyEntry {
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ accountId String
+ shiftId String?
+ amount Decimal @db.Decimal(14,2)
+ date String
+ sourceType String
+ sourceId String
+ reason String
+ createdBy String
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@unique([tenantId,sourceType,sourceId,accountId])
+ @@index([tenantId,branchId,date])
+}
+model MoneyTransfer {
+ id String @id @default(cuid())
+ tenantId String
+ fromId String
+ toId String
+ amount Decimal @db.Decimal(14,2)
+ date String
+ reason String
+ reversedId String? @unique
+ createdBy String
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+}
+model CashShift {
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ accountId String
+ cashierId String
+ date String
+ opening Decimal @db.Decimal(14,2)
+ expected Decimal? @db.Decimal(14,2)
+ counted Decimal? @db.Decimal(14,2)
+ discrepancy Decimal? @db.Decimal(14,2)
+ reason String @default("")
+ status String @default("open")
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@index([tenantId,branchId,date])
+}
+model DailyClosing {
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ date String
+ status String @default("submitted")
+ createdBy String
+ snapshot Json
+ reason String @default("")
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@index([tenantId,branchId,date])
+}
+model Approval {
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ kind String
+ targetId String
+ payload Json
+ requestedBy String
+ status String @default("submitted")
+ reviewedBy String?
+ reason String @default("")
+ result Json?
+ createdAt DateTime @default(now())
+ reviewedAt DateTime?
+ @@unique([tenantId,id])
+ @@index([tenantId,branchId,status])
+}
+model CustomerDocument {
+ id String @id @default(cuid())
+ tenantId String
+ customerId String
+ kind String
+ number String
+ visaType String @default("")
+ issuingCountry String @default("")
+ issuedOn String?
+ expiresOn String?
+ notes String @default("")
+ assetId String?
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@index([tenantId,customerId])
+ @@index([tenantId,expiresOn])
+}
+model Employee {
+ employmentStatus String @default("unspecified")
+ probationEndsOn String?
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ userId String?
+ staffNumber String
+ name String
+ jobTitle String
+ email String @default("")
+ phone String @default("")
+ joinedOn String?
+ active Boolean @default(true)
+ notes String @default("")
+ @@unique([tenantId,id])
+ @@unique([tenantId,staffNumber])
+ @@unique([tenantId,userId])
+}
+
+model EmployeeDocument {
+ id String @id @default(cuid())
+ tenantId String
+ employeeId String
+ kind String
+ number String
+ visaType String @default("")
+ issuer String @default("")
+ issuedOn String?
+ expiresOn String?
+ notes String @default("")
+ @@unique([tenantId,id])
+ @@index([tenantId,employeeId])
+}
+
+model Applicant {
+ id String @id @default(cuid())
+ tenantId String
+ customerId String
+ name String
+ relationship String @default("self")
+ passport String @default("")
+ emiratesId String @default("")
+ active Boolean @default(true)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([tenantId,id])
+ @@index([tenantId,customerId])
+}
+model ServicePrice {
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ serviceId String
+ component String
+ amount Decimal @db.Decimal(14,2)
+ @@unique([tenantId,id])
+ @@unique([tenantId,branchId,serviceId,component])
+}
+model ApplicationWorkflow {
+ id String @id @default(cuid())
+ tenantId String
+ serviceId String
+ statuses String[]
+ @@unique([tenantId,id])
+ @@unique([tenantId,serviceId])
+}
+
+model Notification {
+ id String @id @default(cuid())
+ tenantId String
+ branchId String
+ customerId String
+ actorId String
+ kind String
+ entityId String?
+ recipient String
+ subject String
+ body String
+ attachments Json @default("[]")
+ status String @default("queued")
+ attempts Int @default(0)
+ scheduledAt DateTime @default(now())
+ sentAt DateTime?
+ error String @default("")
+ dedupeKey String
+ automatic Boolean @default(false)
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@unique([tenantId,dedupeKey])
+ @@index([tenantId,status,scheduledAt])
+}
+
+model CreditTransfer {
+ id String @id @default(cuid())
+ tenantId String
+ receiptId String
+ invoiceId String
+ amount Decimal @db.Decimal(14,2)
+ reason String
+ createdBy String
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@index([tenantId,receiptId,invoiceId])
+}

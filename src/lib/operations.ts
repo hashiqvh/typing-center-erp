@@ -79,6 +79,8 @@ export const operationPermissions: Record<string, Permission> = {
   "service.category.save": "services.manage",
   "service.category.delete": "services.manage",
   "service.location.save": "services.manage",
+  "package.save": "services.manage",
+  "package.delete": "services.manage",
   "job.save": "jobs.manage",
   "job.update": "jobs.manage",
   "invoice.job": "jobs.manage",
@@ -652,6 +654,42 @@ export async function runOperation(
     }
     target = service.id;
     result.link = `/t/${tenantId}/services?id=${target}`;
+  } else if (op === "package.save") {
+    const packageId = val(f, "id");
+    const name = val(f, "name", 1, 150);
+    const arabicName = val(f, "arabicName", 0, 150);
+    const price = money(f, "price");
+    const active = f.get("active") !== "false";
+    const rawServiceIds = parsed(f, "serviceIds") as string[];
+    const serviceIds = z.array(z.string().min(1)).min(1).max(50).parse(rawServiceIds);
+    // Verify all referenced services belong to this tenant
+    const refCount = await tx.service.count({
+      where: { tenantId, id: { in: serviceIds }, active: true },
+    });
+    if (refCount !== serviceIds.length)
+      throw new Error("One or more selected services are not available");
+    const pkg = packageId
+      ? await tx.package.update({
+          where: { tenantId_id: { tenantId, id: packageId } },
+          data: { name, arabicName, price, active, serviceIds: json(serviceIds) },
+        })
+      : await tx.package.create({
+          data: { tenantId, name, arabicName, price, active, serviceIds: json(serviceIds) },
+        });
+    target = pkg.id;
+    result.link = `/t/${tenantId}/services?tab=packages`;
+    result.success = packageId ? "Package saved." : "Package created.";
+  } else if (op === "package.delete") {
+    const packageId = id(f);
+    await tx.package.findUniqueOrThrow({
+      where: { tenantId_id: { tenantId, id: packageId } },
+    });
+    await tx.package.delete({
+      where: { tenantId_id: { tenantId, id: packageId } },
+    });
+    target = packageId;
+    result.link = `/t/${tenantId}/services?tab=packages`;
+    result.success = "Package deleted.";
   } else if (op === "invoice.job") {
     const job = await createInvoiceJob(
       tx,

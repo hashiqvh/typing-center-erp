@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+
 const uaeToday = () =>
   new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Dubai",
@@ -7,6 +8,16 @@ const uaeToday = () =>
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
+
+/**
+ * WorkingDate — supply date field for invoice/quotation draft forms.
+ *
+ * Bulk Entry Mode is now enabled from the Overview dashboard, not here.
+ * When bulk mode is active (sessionStorage), the supply date is pre-filled
+ * with the working date. Staff may still override the date per-draft.
+ *
+ * The `initial` prop is set when editing an existing draft (keeps its saved date).
+ */
 export function WorkingDate({
   tenantId,
   sessionKey,
@@ -16,57 +27,31 @@ export function WorkingDate({
   sessionKey: string;
   initial?: string;
 }) {
-  const [bulk, setBulk] = useState(false),
-    [working, setWorking] = useState(uaeToday),
-    [date, setDate] = useState(initial ?? uaeToday()),
-    [loaded, setLoaded] = useState(false);
   const key = `bulk-entry:${tenantId}:${sessionKey}`;
+  const [date, setDate] = useState(initial ?? uaeToday());
+  const [bulkActive, setBulkActive] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+
   useEffect(() => {
-    let saved: { enabled?: boolean; date?: string } = {};
     try {
-      saved = JSON.parse(sessionStorage.getItem(key) || "{}");
+      const saved = JSON.parse(sessionStorage.getItem(key) || "{}") as {
+        enabled?: boolean;
+        date?: string;
+      };
+      const valid =
+        typeof saved.date === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(saved.date) &&
+        Number.isFinite(Date.parse(saved.date));
+      if (saved.enabled === true && valid) {
+        setBulkActive(true);
+        if (!initial) setDate(saved.date!);
+      }
     } catch {}
-    const valid =
-      typeof saved.date === "string" &&
-      /^\d{4}-\d{2}-\d{2}$/.test(saved.date) &&
-      Number.isFinite(Date.parse(saved.date));
-    const day = valid ? saved.date! : uaeToday();
-    setBulk(saved.enabled === true);
-    setWorking(day);
-    setDate(initial ?? (saved.enabled && valid ? day : uaeToday()));
     setLoaded(true);
   }, [key, initial]);
-  function remember(enabled: boolean, day: string) {
-    setBulk(enabled);
-    setWorking(day);
-    try {
-      sessionStorage.setItem(key, JSON.stringify({ enabled, date: day }));
-    } catch {}
-    if (!initial) setDate(enabled ? day : uaeToday());
-  }
+
   return (
     <div className="field">
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={bulk}
-          disabled={!loaded}
-          onChange={(e) => remember(e.target.checked, working)}
-        />
-        Bulk Entry Mode
-      </label>
-      {bulk && (
-        <label>
-          Working date
-          <input
-            aria-label="Working date"
-            type="date"
-            required
-            value={working}
-            onChange={(e) => remember(true, e.target.value)}
-          />
-        </label>
-      )}
       <label>
         Supply date
         <input
@@ -74,15 +59,13 @@ export function WorkingDate({
           name="supplyAt"
           type="date"
           required
-          readOnly={bulk && !initial}
-          value={date}
+          value={loaded ? date : (initial ?? uaeToday())}
           onChange={(e) => setDate(e.target.value)}
         />
       </label>
-      {bulk && (
+      {bulkActive && !initial && (
         <small>
-          Working date stays fixed for this tab’s entry session, including after
-          midnight.{initial ? " This draft retains its saved supply date." : ""}
+          Bulk Entry Mode is active. Working date applied as supply date.
         </small>
       )}
     </div>

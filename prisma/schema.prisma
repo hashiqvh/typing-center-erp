@@ -657,6 +657,18 @@ model ServicePrice {
  @@unique([tenantId,id])
  @@unique([tenantId,branchId,serviceId,component])
 }
+model Package {
+ id String @id @default(cuid())
+ tenantId String
+ name String
+ arabicName String @default("")
+ serviceIds Json @default("[]")
+ price Decimal @db.Decimal(14,2)
+ active Boolean @default(true)
+ createdAt DateTime @default(now())
+ @@unique([tenantId,id])
+ @@unique([tenantId,name])
+}
 model ApplicationWorkflow {
  id String @id @default(cuid())
  tenantId String

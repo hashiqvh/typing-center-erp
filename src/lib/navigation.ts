@@ -7,7 +7,7 @@ export const sections: {
 }[] = [
   { key: "overview", label: "Overview", permission: "dashboard.view" },
   { key: "customers", label: "Customers", permission: "customers.view" },
-  { key: "services", label: "Services", permission: "services.view" },
+  { key: "services", label: "Services / Packages", permission: "services.view" },
   { key: "jobs", label: "Jobs", permission: "jobs.view" },
   { key: "quotations", label: "Quotations", permission: "quotes.view" },
   {

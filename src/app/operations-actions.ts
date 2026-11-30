@@ -90,6 +90,16 @@ export async function saveService(
   return result;
 }
 
+export async function savePackage(
+  state: Result,
+  form: FormData,
+): Promise<Result> {
+  form.set("op", "package.save");
+  const result = await operate(state, form);
+  if (result.success && result.link) redirect(result.link);
+  return result;
+}
+
 export async function createInvoiceJobAction(
   state: Result,
   form: FormData,

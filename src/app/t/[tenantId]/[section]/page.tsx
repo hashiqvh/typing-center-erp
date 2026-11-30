@@ -13,8 +13,9 @@ import { FinancePage } from "@/components/finance-page";
 import { financeSections } from "@/lib/navigation";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { tenantAccess, requireUser } from "@/lib/auth";
+import { tenantAccess, requireUser, session } from "@/lib/auth";
 import { can, permissions, type Permission, writable } from "@/lib/permissions";
+import { QuickActions } from "@/components/quick-actions";
 import {
   Shell,
   Heading,
@@ -54,6 +55,8 @@ export default async function Workspace({
     status?: string;
     branch?: string;
     page?: string;
+    tab?: string;
+    supplyAt?: string;
   }>;
 }) {
   const { tenantId, section } = await params;
@@ -259,6 +262,12 @@ export default async function Workspace({
       )}
       {section === "overview" && (
         <>
+          <QuickActions
+            tenantId={tenantId}
+            sessionKey={(await session())?.createdAt.toISOString() ?? ""}
+            canInvoice={can(data.role, "invoices.draft")}
+            canQuote={can(data.role, "quotes.create")}
+          />
           <JobDashboard tenantId={tenantId} query={query} />
           <FinanceOverview tenantId={tenantId} branchId={query.branch} />
         </>

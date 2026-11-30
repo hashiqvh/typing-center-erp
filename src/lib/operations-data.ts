@@ -24,6 +24,8 @@ export type Query = {
   status?: string;
   branch?: string;
   page?: string;
+  tab?: string;
+  supplyAt?: string;
 };
 export async function loadOperations(
   tx: Tx,
@@ -47,8 +49,14 @@ export async function loadOperations(
       ? await checkCustomer(tx, ctx, selected)
       : null;
   const service =
-    section === "services" && selected
+    section === "services" && selected && !q.tab
       ? await tx.service.findUniqueOrThrow({
+          where: { tenantId_id: { tenantId, id: selected } },
+        })
+      : null;
+  const pkg =
+    section === "services" && selected && q.tab === "packages"
+      ? await tx.package.findUniqueOrThrow({
           where: { tenantId_id: { tenantId, id: selected } },
         })
       : null;
@@ -438,6 +446,13 @@ export async function loadOperations(
           skip: (page - 1) * 50,
         })
       : [];
+  const rowsPackages =
+    section === "services"
+      ? await tx.package.findMany({
+          where: { tenantId },
+          orderBy: { name: "asc" },
+        })
+      : [];
   const count =
     section === "customers"
       ? await tx.customer.count({ where: customerWhere })
@@ -668,6 +683,7 @@ export async function loadOperations(
     ctx,
     customer,
     service,
+    pkg,
     job,
     bill,
     receipt,
@@ -688,6 +704,7 @@ export async function loadOperations(
     sequences,
     rowsCustomers,
     rowsServices,
+    rowsPackages,
     page,
     count,
     kind,

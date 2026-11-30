@@ -1,3 +1,4 @@
+import { PackageForm } from "./package-form";
 import { JobStatusFields } from "./job-status-fields";
 import { JobDocumentFields } from "./job-document-fields";
 import { jobWorkflow, type JobItem } from "@/lib/job-workflow";
@@ -29,6 +30,7 @@ import { transitions } from "@/lib/operation-access";
 import {
   operate,
   saveService,
+  savePackage,
   createInvoiceJobAction,
 } from "@/app/operations-actions";
 import { Form } from "./form";
@@ -76,7 +78,7 @@ export async function OperationsPage({
     false,
     (tx, ctx) => loadOperations(tx, ctx, section, query),
   );
-  const { ctx, customer, service, job, bill, receipt } = data,
+  const { ctx, customer, service, pkg, job, bill, receipt } = data,
     t = ctx.tenant,
     editable = writable(t);
   const base = `/t/${tenantId}/${section}`;
@@ -90,7 +92,7 @@ export async function OperationsPage({
         ? data.branches[0]?.id
         : "");
   const needsEntryBranch = !ctx.role.owner && !entryBranch;
-  const selected = customer || service || job || bill || receipt;
+  const selected = customer || service || pkg || job || bill || receipt;
   const fields = (op: string, recordId?: string) => (
     <>
       <Hidden name="op" value={op} />
@@ -311,11 +313,14 @@ export async function OperationsPage({
       <Heading
         eyebrow="OPERATIONS"
         title={
-          creating
-            ? createLabels[section as keyof typeof createLabels]
-            : (customer?.name ??
-              service?.name ??
-              sections.find((s) => s.key === section)!.label)
+          creating && section === "services" && query.tab === "packages"
+            ? "New Package"
+            : creating
+              ? createLabels[section as keyof typeof createLabels]
+              : (customer?.name ??
+                service?.name ??
+                pkg?.name ??
+                sections.find((s) => s.key === section)!.label)
         }
       >
         {section === "services" &&
@@ -339,17 +344,47 @@ export async function OperationsPage({
               Edit service
             </Link>
           )}
+        {section === "services" &&
+          pkg &&
+          query.tab === "packages" &&
+          editable &&
+          can(ctx.role, "services.manage") && (
+            <Link
+              className="primary"
+              href={`${base}?tab=packages&id=${pkg.id}`}
+            >
+              Edit package
+            </Link>
+          )}
         {creating || selected ? (
-          <Link href={base} className="secondary">
+          <Link
+            href={
+              query.tab === "packages"
+                ? `${base}?tab=packages`
+                : base
+            }
+            className="secondary"
+          >
             ← Back to{" "}
             {sections.find((s) => s.key === section)!.label.toLowerCase()}
           </Link>
         ) : (
           can(ctx.role, permission[section as keyof typeof permission]) &&
           editable && (
-            <Link className="primary" href={`${base}?id=new`}>
-              {createLabels[section as keyof typeof createLabels]}
-            </Link>
+            <>
+              <Link className="primary" href={`${base}?id=new`}>
+                {createLabels[section as keyof typeof createLabels]}
+              </Link>
+              {section === "services" &&
+                can(ctx.role, "services.manage") && (
+                  <Link
+                    className="primary"
+                    href={`${base}?tab=packages&id=new`}
+                  >
+                    New Package
+                  </Link>
+                )}
+            </>
           )
         )}
       </Heading>
@@ -360,6 +395,24 @@ export async function OperationsPage({
       )}
       {!creating && !selected && (
         <>
+          {section === "services" && (
+            <div className="tab-bar">
+              <Link
+                href={`${base}`}
+                className={
+                  !query.tab || query.tab === "services" ? "active" : ""
+                }
+              >
+                Individual Services
+              </Link>
+              <Link
+                href={`${base}?tab=packages`}
+                className={query.tab === "packages" ? "active" : ""}
+              >
+                Packages
+              </Link>
+            </div>
+          )}
           <Panel
             title={section === "services" ? undefined : "All records"}
             className="records-panel"
@@ -447,7 +500,9 @@ export async function OperationsPage({
                   <tr>
                     {(section === "customers"
                       ? ["Customer", "Type", "Contact", "Status"]
-                      : section === "services"
+                      : section === "services" && query.tab === "packages"
+                        ? ["Package", "Services", "Custom Price", "Status"]
+                        : section === "services"
                         ? ["Service", "Category", "Price incl. VAT", "Status"]
                         : section === "jobs"
                           ? ["Job", "Customer", "Branch", "Status", "Due"]
@@ -464,8 +519,10 @@ export async function OperationsPage({
                                 "Customer",
                                 "Branch",
                                 "Status",
+                                "Date Created",
                                 "Total",
                                 "Outstanding",
+                                "Actions",
                               ]
                     ).map((h) => (
                       <th key={h}>{h}</th>
@@ -490,7 +547,7 @@ export async function OperationsPage({
                       </td>
                     </tr>
                   ))}
-                  {data.rowsServices.map((s) => (
+                  {section === "services" && query.tab !== "packages" && data.rowsServices.map((s) => (
                     <tr key={s.id}>
                       <td>
                         <Link href={`${base}?id=${s.id}`}>
@@ -517,6 +574,59 @@ export async function OperationsPage({
                       <td>
                         <Badge tone={s.active ? "green" : "neutral"}>
                           {s.active ? "Active" : "Archived"}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                  {section !== "services" && data.rowsServices.map((s) => (
+                    <tr key={s.id}>
+                      <td>
+                        <Link href={`${base}?id=${s.id}`}>
+                          <strong>{serviceLabel(s)}</strong>
+                          <small dir="auto">
+                            {s.kind === "package"
+                              ? `Package · ${(s.packageItems as PackageItem[]).length} services`
+                              : "Single service"}
+                            {s.arabicName ? ` · ${s.arabicName}` : ""}
+                          </small>
+                        </Link>
+                      </td>
+                      <td>
+                        {categories.find((c) => c.id === s.categoryId)?.label ??
+                          s.category}
+                      </td>
+                      <td>
+                        {money(
+                          Number(
+                            s.governmentFee.plus(s.serviceFee).plus(s.otherFee),
+                          ),
+                        )}
+                      </td>
+                      <td>
+                        <Badge tone={s.active ? "green" : "neutral"}>
+                          {s.active ? "Active" : "Archived"}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                  {section === "services" && query.tab === "packages" && data.rowsPackages.map((pkg) => (
+                    <tr key={pkg.id}>
+                      <td>
+                        <Link href={`${base}?tab=packages&id=${pkg.id}`}>
+                          <strong>{pkg.name}</strong>
+                          {pkg.arabicName && (
+                            <small dir="auto">{pkg.arabicName}</small>
+                          )}
+                        </Link>
+                      </td>
+                      <td>
+                        {(pkg.serviceIds as string[]).length} service
+                        {(pkg.serviceIds as string[]).length !== 1 ? "s" : ""}
+                      </td>
+                      <td>{money(Number(pkg.price))}</td>
+                      <td>
+                        <Badge tone={pkg.active ? "green" : "neutral"}>
+                          {pkg.active ? "Active" : "Archived"}
                         </Badge>
                       </td>
                     </tr>
@@ -583,10 +693,88 @@ export async function OperationsPage({
                                 : ""}
                           </Badge>
                         </td>
+                        <td>{dates(b.createdAt)}</td>
                         <td>{money(Number(b.total))}</td>
                         <td>
                           {balance !== null ? money(Number(balance)) : "—"}
                         </td>
+                        {section === "invoices" && (
+                          <td className="row-actions">
+                            <details>
+                              <summary>Actions</summary>
+                              <div className="actions-menu">
+                                {b.status === "issued" &&
+                                  can(ctx.role, "payments.collect") && (
+                                    <Link
+                                      href={`/t/${tenantId}/payments?id=new`}
+                                    >
+                                      Add Payment Entry
+                                    </Link>
+                                  )}
+                                {can(ctx.role, "invoices.draft") &&
+                                  editable && (
+                                    <Form
+                                      action={operate}
+                                      label="Clone Invoice"
+                                    >
+                                      {fields("document.clone", b.id)}
+                                    </Form>
+                                  )}
+                                {b.status === "issued" &&
+                                  can(ctx.role, "invoices.cancel") &&
+                                  editable && (
+                                    <details className="inline-cancel">
+                                      <summary>Cancel Invoice</summary>
+                                      <Form
+                                        action={operate}
+                                        label="Confirm Cancellation"
+                                      >
+                                        {fields("invoice.cancel", b.id)}
+                                        <Field
+                                          label="Cancellation reason"
+                                          name="reason"
+                                        />
+                                        <label className="field">
+                                          Existing payments
+                                          <select name="settlement">
+                                            <option value="credit">
+                                              Retain as customer credit
+                                            </option>
+                                            <option value="refund">
+                                              Request refund approval
+                                            </option>
+                                          </select>
+                                        </label>
+                                      </Form>
+                                    </details>
+                                  )}
+                                {b.status === "issued" &&
+                                  can(ctx.role, "jobs.manage") &&
+                                  editable &&
+                                  !data.jobs.some(
+                                    (j) => j.billId === b.id && !j.parentJobId,
+                                  ) && (
+                                    <Link
+                                      href={`${base}?id=${b.id}`}
+                                    >
+                                      Create Job
+                                    </Link>
+                                  )}
+                                {b.status === "issued" &&
+                                  can(ctx.role, "jobs.view") &&
+                                  data.jobs.some(
+                                    (j) => j.billId === b.id && !j.parentJobId,
+                                  ) && (
+                                    <Link
+                                      href={`/t/${tenantId}/jobs?id=${data.jobs.find((j) => j.billId === b.id && !j.parentJobId)!.id}`}
+                                    >
+                                      View Job
+                                    </Link>
+                                  )}
+                              </div>
+                            </details>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -996,6 +1184,7 @@ export async function OperationsPage({
         />
       )}
       {section === "services" &&
+        query.tab !== "packages" &&
         (creating || (service && query.edit === "1")) && (
           <section className="panel" aria-label="Service details">
             <p className="form-guidance">
@@ -1120,6 +1309,55 @@ export async function OperationsPage({
               </label>
             </Form>
           </section>
+        )}
+      {section === "services" &&
+        query.tab === "packages" &&
+        (creating || pkg) &&
+        editable &&
+        can(ctx.role, "services.manage") && (
+          <PackageForm
+            tenantId={tenantId}
+            services={data.services.filter((s) => s.kind !== "package").map((s) => ({
+              id: s.id,
+              name: s.name,
+              location: s.location,
+              total:
+                Number(s.governmentFee) +
+                Number(s.serviceFee) +
+                Number(s.otherFee),
+            }))}
+            savePackage={savePackage}
+            fields={fields}
+            initial={
+              pkg
+                ? {
+                    id: pkg.id,
+                    name: pkg.name,
+                    arabicName: pkg.arabicName,
+                    serviceIds: pkg.serviceIds as string[],
+                    price: pkg.price.toFixed(2),
+                    active: pkg.active,
+                  }
+                : undefined
+            }
+          />
+        )}
+      {section === "services" &&
+        query.tab === "packages" &&
+        pkg &&
+        can(ctx.role, "services.manage") &&
+        editable && (
+          <details className="panel">
+            <summary>Delete package</summary>
+            <Form action={operate} label="Delete package">
+              {fields("package.delete", pkg.id)}
+              <label className="check">
+                <input name="confirmed" type="checkbox" required />
+                Permanently delete this package. The individual services are not
+                affected.
+              </label>
+            </Form>
+          </details>
         )}
       {section === "jobs" && creating && (
         <Panel title="Start a job">
@@ -1439,7 +1677,14 @@ export async function OperationsPage({
               <WorkingDate
                 tenantId={tenantId}
                 sessionKey={currentSession!.createdAt.toISOString()}
-                initial={bill ? dateInput(bill.supplyAt) : undefined}
+                initial={
+                  bill
+                    ? dateInput(bill.supplyAt)
+                    : query.supplyAt &&
+                        /^\d{4}-\d{2}-\d{2}$/.test(query.supplyAt)
+                      ? query.supplyAt
+                      : undefined
+                }
               />
               <Field
                 label={section === "quotations" ? "Valid until" : "Payment due"}

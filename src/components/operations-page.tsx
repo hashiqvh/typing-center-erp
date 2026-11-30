@@ -1327,7 +1327,6 @@ export async function OperationsPage({
                 Number(s.otherFee),
             }))}
             savePackage={savePackage}
-            fields={fields}
             initial={
               pkg
                 ? {

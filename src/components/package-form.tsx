@@ -2,7 +2,6 @@
 import { useCallback, useState } from "react";
 import { Form } from "./form";
 import type { savePackage } from "@/app/operations-actions";
-import type { ReactNode } from "react";
 
 const fmt = new Intl.NumberFormat("en-AE", {
   style: "currency",
@@ -15,14 +14,13 @@ type ServiceOption = {
   id: string;
   name: string;
   location: string;
-  total: number; // VAT-inclusive price
+  total: number;
 };
 
 type Props = {
   tenantId: string;
   services: ServiceOption[];
   savePackage: typeof savePackage;
-  fields: (op: string, id?: string) => ReactNode;
   initial?: {
     id: string;
     name: string;
@@ -37,9 +35,11 @@ export function PackageForm({
   tenantId,
   services,
   savePackage,
-  fields,
   initial,
 }: Props) {
+  const [requestKey] = useState(() =>
+    typeof crypto !== "undefined" ? crypto.randomUUID() : Math.random().toString(36),
+  );
   const [selectedIds, setSelectedIds] = useState<string[]>(
     initial?.serviceIds ?? [],
   );
@@ -74,7 +74,12 @@ export function PackageForm({
         className="grid-form"
         label={initial ? "Save package" : "Create package"}
       >
-        {fields("package.save", initial?.id)}
+        <input type="hidden" name="op" value="package.save" />
+        <input type="hidden" name="tenantId" value={tenantId} />
+        <input type="hidden" name="requestKey" value={requestKey} />
+        {initial?.id && (
+          <input type="hidden" name="id" value={initial.id} />
+        )}
         <input
           type="hidden"
           name="serviceIds"

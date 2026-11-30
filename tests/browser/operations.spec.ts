@@ -94,6 +94,7 @@ test.afterAll(async () => {
     await tx.servicePrice.deleteMany({ where: { tenantId } });
     await tx.applicationWorkflow.deleteMany({ where: { tenantId } });
     await tx.service.deleteMany({ where: { tenantId } });
+    await tx.package.deleteMany({ where: { tenantId } });
     await tx.applicant.deleteMany({ where: { tenantId } });
     await tx.customer.deleteMany({ where: { tenantId } });
     await tx.audit.deleteMany({ where: { tenantId } });
@@ -751,10 +752,19 @@ test("blueprint screens, partial package selection, working date and queued emai
     "Medical appointment",
   );
   await expect(page.getByLabel("Line 2 description")).toHaveCount(0);
-  await page.getByLabel("Bulk Entry Mode", { exact: true }).check();
+  // Enable bulk entry mode from the overview page before saving the draft
+  await page.goto(`/t/${tenantId}/overview`);
+  await page.getByRole("button", { name: "Bulk Entry Mode", exact: true }).click();
   await page.getByLabel("Working date", { exact: true }).fill("2026-11-27");
+  await page.getByRole("button", { name: "Enable Bulk Entry", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Bulk Entry: 2026-11-27/ })).toBeVisible();
+  await page.goto(`/t/${tenantId}/quotations?id=new`);
+  await selectCustomer(page, customerId);
+  await selectService(page, service.id);
+  await page.getByRole("button", { name: "Add service", exact: true }).click();
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await followSaved(page);
+  // The new invoice form should pre-fill the supply date from bulk entry sessionStorage
   await page.goto(`/t/${tenantId}/invoices?id=new`);
   await expect(page.getByLabel("Supply date", { exact: true })).toHaveValue(
     "2026-11-27",
@@ -1024,8 +1034,16 @@ test("shared selectors, linked applicants, bulk dates and company VAT", async ({
     page.getByText("Bank details on PDF", { exact: true }),
   ).toHaveCount(0);
   await expect(page.getByLabel("Service location filter")).toHaveCount(0);
-  await page.getByLabel("Bulk Entry Mode", { exact: true }).check();
+  // Enable bulk entry mode from the overview page
+  await page.goto(`/t/${tenantId}/overview`);
+  await page.getByRole("button", { name: "Bulk Entry Mode", exact: true }).click();
   await page.getByLabel("Working date", { exact: true }).fill("2026-11-27");
+  await page.getByRole("button", { name: "Enable Bulk Entry", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Bulk Entry: 2026-11-27/ })).toBeVisible();
+  await page.goto(`/t/${tenantId}/quotations?id=new`);
+  await selectCustomer(page, customer.id);
+  await selectService(page, service.id);
+  await page.getByRole("button", { name: "Add service", exact: true }).click();
   await mkdir(".data/document-workflow", { recursive: true });
   await page.screenshot({
     path: ".data/document-workflow/quotation-no-vat.png",
@@ -1044,11 +1062,15 @@ test("shared selectors, linked applicants, bulk dates and company VAT", async ({
   await writeFile(".data/document-workflow/no-vat.pdf", await pdf.body());
   await page.clock.install({ time: new Date("2026-11-28T19:55:00Z") });
   await page.clock.setSystemTime(new Date("2026-11-28T20:05:00Z"));
+  // Bulk date survives past midnight – supply date should still be 2026-11-27
   await page.goto(`/t/${tenantId}/invoices?id=new`);
   await expect(page.getByLabel("Supply date", { exact: true })).toHaveValue(
     "2026-11-27",
   );
-  await page.getByLabel("Bulk Entry Mode", { exact: true }).uncheck();
+  // Disable bulk entry mode from the overview page then verify date resets
+  await page.goto(`/t/${tenantId}/overview`);
+  await page.getByRole("button", { name: /Bulk Entry: 2026-11-27/ }).click();
+  await page.goto(`/t/${tenantId}/invoices?id=new`);
   await expect(page.getByLabel("Supply date", { exact: true })).toHaveValue(
     "2026-11-29",
   );

@@ -1499,6 +1499,31 @@ h2 {
   align-items: end;
   margin: 0 0 24px;
 }
+.tab-bar {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0;
+}
+.tab-bar a {
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-muted, var(--muted));
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color 0.15s, border-color 0.15s;
+}
+.tab-bar a:hover {
+  color: var(--text);
+}
+.tab-bar a.active {
+  color: var(--text);
+  border-bottom-color: var(--accent, var(--primary));
+}
 .filters > input {
   flex: 1;
   min-width: 120px;
